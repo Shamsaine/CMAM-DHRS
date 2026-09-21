@@ -1,0 +1,1 @@
+"""CMAM-DHRS modular monolith."""
