@@ -1,0 +1,26 @@
+name: cmam-dhrs-test
+services:
+  postgres-test:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: cmam_test
+      POSTGRES_PASSWORD: test_only_password
+      POSTGRES_DB: cmam_dhrs_test
+    ports:
+      - "127.0.0.1:55433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cmam_test -d cmam_dhrs_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  redis-test:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

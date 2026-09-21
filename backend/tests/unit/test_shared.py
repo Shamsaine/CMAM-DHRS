@@ -1,0 +1,20 @@
+from datetime import timedelta
+
+import pytest
+from pydantic import ValidationError
+
+from cmam_dhrs.db.metadata import target_metadata
+from cmam_dhrs.shared.datetime import utc_now
+from cmam_dhrs.shared.pagination import Page, PaginationParams
+
+
+def test_pagination_bounds():
+    assert PaginationParams(page=3, page_size=10).offset == 20
+    with pytest.raises(ValidationError):
+        PaginationParams(page_size=101)
+    assert Page[int](items=[1], total=1, page=1, page_size=25).items == [1]
+
+
+def test_utc_and_no_premature_schema():
+    assert utc_now().utcoffset() == timedelta(0)
+    assert not target_metadata.tables
