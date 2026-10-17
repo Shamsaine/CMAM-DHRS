@@ -3,9 +3,17 @@ from uuid import UUID
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cmam_dhrs.modules.access.models import GlobalRoleAssignment, Permission, Role, RolePermission
+from cmam_dhrs.modules.access.models import (
+    GlobalRoleAssignment,
+    LocationRoleAssignment,
+    Permission,
+    Role,
+    RolePermission,
+)
 from cmam_dhrs.modules.access.permissions import SYSTEM_ADMINISTRATOR
 from cmam_dhrs.modules.auth.models import AccountStatus, UserAccount
+from cmam_dhrs.modules.locations.models import Location
+from cmam_dhrs.modules.locations.repository import ancestors, descendants
 from cmam_dhrs.shared.pagination import Page, PaginationParams
 
 
@@ -37,8 +45,66 @@ class AccessRepository:
             await self.db.scalars(self.effective_roles_query(user_id).order_by(Role.code))
         ).all()
 
-    async def effective_permissions(self, user_id: UUID) -> list[str]:
+    def scoped_assignments_query(self, user_id: UUID):
+        return (
+            select(LocationRoleAssignment)
+            .join(Role, Role.id == LocationRoleAssignment.role_id)
+            .join(UserAccount, UserAccount.id == LocationRoleAssignment.user_account_id)
+            .where(
+                UserAccount.id == user_id,
+                UserAccount.status == AccountStatus.ACTIVE,
+                LocationRoleAssignment.revoked_at.is_(None),
+                Role.is_active.is_(True),
+                Role.scope_mode == "location",
+            )
+        )
+
+    def scope_roots(self, user_id: UUID, code: str):
+        return (
+            self.scoped_assignments_query(user_id)
+            .join(RolePermission, RolePermission.role_id == Role.id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(Permission.code == code)
+            .with_only_columns(LocationRoleAssignment.location_id)
+        )
+
+    def visible_locations(self, user_id: UUID, code: str):
+        return descendants(self.scope_roots(user_id, code))
+
+    async def effective_scopes(self, user_id: UUID):
+        from cmam_dhrs.modules.access.schemas import EffectiveRole, LocationScope
+        from cmam_dhrs.modules.locations.schemas import LocationSummary
+
+        rows = (
+            await self.db.execute(
+                self.scoped_assignments_query(user_id)
+                .join(Location, Location.id == LocationRoleAssignment.location_id)
+                .with_only_columns(LocationRoleAssignment.id, Location, Role)
+                .order_by(Location.id, Role.code, LocationRoleAssignment.id)
+            )
+        ).all()
+        return [
+            LocationScope(
+                assignment_id=identifier,
+                location=LocationSummary.model_validate(location),
+                role=EffectiveRole.model_validate(role),
+                permissions=await self.role_permissions(role.id),
+            )
+            for identifier, location, role in rows
+        ]
+
+    async def effective_permissions(
+        self, user_id: UUID, location_id: UUID | None = None
+    ) -> list[str]:
         roles = self.effective_roles_query(user_id).with_only_columns(Role.id)
+        if location_id is not None:
+            chain = ancestors(location_id)
+            scoped = (
+                self.scoped_assignments_query(user_id)
+                .where(LocationRoleAssignment.location_id.in_(select(chain.c.id)))
+                .with_only_columns(Role.id)
+            )
+            roles = roles.union(scoped)
         return list(
             await self.db.scalars(
                 select(Permission.code)
@@ -82,6 +148,12 @@ class AccessRepository:
         )
 
     async def has_assignment_history(self, role_id: UUID) -> bool:
+        if await self.db.scalar(
+            select(LocationRoleAssignment.id)
+            .where(LocationRoleAssignment.role_id == role_id)
+            .limit(1)
+        ):
+            return True
         return bool(
             await self.db.scalar(
                 select(GlobalRoleAssignment.id)

@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cmam_dhrs.core.config import Settings
@@ -45,34 +45,66 @@ class AccessService:
         self.settings = settings
         self.repo = AccessRepository(db)
 
-    async def get_effective_permissions(self, user_id: UUID) -> list[str]:
+    async def get_effective_permissions(
+        self, user_id: UUID, location_id: UUID | None = None
+    ) -> list[str]:
         async with self.db.begin():
             return [
                 code
-                for code in await self.repo.effective_permissions(user_id)
+                for code in await self.repo.effective_permissions(user_id, location_id)
                 if code in PERMISSIONS
             ]
 
-    async def has_permission(self, user_id: UUID, code: str) -> bool:
-        return code in PERMISSIONS and code in await self.get_effective_permissions(user_id)
+    async def has_permission(
+        self, user_id: UUID, code: str, location_id: UUID | None = None
+    ) -> bool:
+        return code in PERMISSIONS and code in await self.get_effective_permissions(
+            user_id, location_id
+        )
 
-    async def require(self, user_id: UUID, code: str) -> None:
-        if code not in PERMISSIONS or code not in await self.repo.effective_permissions(user_id):
-            logger.info("AUTHZ_DENIED", extra={"actor_account_id": str(user_id)})
+    async def require(self, user_id: UUID, code: str, location_id: UUID | None = None) -> None:
+        if code not in PERMISSIONS or code not in await self.repo.effective_permissions(
+            user_id, location_id
+        ):
+            logger.info(
+                "LOCATION_AUTHZ_DENIED" if location_id else "AUTHZ_DENIED",
+                extra={
+                    "actor_account_id": str(user_id),
+                    "target_id": str(location_id) if location_id else None,
+                },
+            )
             raise access_error("AUTHZ_PERMISSION_DENIED", "Permission denied.", 403)
 
-    async def authorize(self, actor: Principal, code: str) -> None:
+    async def authorize(self, actor: Principal, code: str, location_id: UUID | None = None) -> None:
         async with self.db.begin():
-            await self.require(actor.user.id, code)
+            await self.require(actor.user.id, code, location_id)
 
     @asynccontextmanager
-    async def administration(self, actor: Principal, permission: str):
+    async def administrative_actor(self, actor: Principal):
         """Serialize mutations, then revalidate authentication and permission before writing."""
         async with self.db.begin():
             await self.repo.administration_lock()
             await AuthService(self.db, self.settings).lock_principal(actor)
-            await self.require(actor.user.id, permission)
             yield
+
+    @asynccontextmanager
+    async def administration(
+        self, actor: Principal, permission: str, location_id: UUID | None = None
+    ):
+        async with self.administrative_actor(actor):
+            await self.require(actor.user.id, permission, location_id)
+            yield
+
+    async def scope_filter(self, user_id: UUID, code: str, column):
+        """Caller owns transaction. Apply this predicate before counting/pagination."""
+        if code not in PERMISSIONS:
+            await self.require(user_id, code)
+        if code in await self.repo.effective_permissions(user_id):
+            return true()
+        if not await self.db.scalar(self.repo.scope_roots(user_id, code).limit(1)):
+            await self.require(user_id, code)
+        visible = self.repo.visible_locations(user_id, code)
+        return column.in_(select(visible.c.id))
 
     async def protect_last_admin(self, user_id: UUID) -> None:
         """Caller holds administration_lock before account disable or admin revocation."""
@@ -87,6 +119,7 @@ class AccessService:
         async with self.db.begin():
             return AccessView(
                 user_id=actor.user.id,
+                location_scopes=await self.repo.effective_scopes(actor.user.id),
                 global_roles=[
                     EffectiveRole.model_validate(role)
                     for role in await self.repo.effective_roles(actor.user.id)
@@ -212,7 +245,7 @@ class AccessService:
                 raise access_error("ACCESS_ROLE_INACTIVE", "Role is inactive.")
             if role.scope_mode != "global":
                 raise access_error(
-                    "ACCESS_ROLE_SCOPE_INVALID", "Only global roles can be assigned in this stage."
+                    "ACCESS_ROLE_SCOPE_INVALID", "Only global roles can receive global assignments."
                 )
             if await self.repo.active_assignment(user.id, role.id):
                 raise access_error(

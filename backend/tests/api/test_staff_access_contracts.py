@@ -8,7 +8,7 @@ async def test_staff_access_openapi_and_authentication(client):
         for path, methods in schema["paths"].items()
         if path.startswith(("/api/v1/staff", "/api/v1/access"))
     }
-    assert sum(len(methods) for methods in administrative.values()) == 16
+    assert sum(len(methods) for methods in administrative.values()) == 19
     for path, methods in administrative.items():
         for method, operation in methods.items():
             assert operation["security"] == [{"BearerAccessToken": []}]

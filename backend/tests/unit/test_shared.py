@@ -26,4 +26,6 @@ def test_utc_and_no_premature_schema():
         "roles",
         "role_permissions",
         "global_role_assignments",
+        "locations",
+        "location_role_assignments",
     }

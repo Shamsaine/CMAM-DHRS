@@ -1,8 +1,8 @@
-# CMAM-DHRS backend - Staff and Access Core
+# CMAM-DHRS backend - Locations and Scoped Access
 
 The shared FastAPI backend for the public React app, field PWA and administration app.
-Stage 3 adds staff profiles and global RBAC to the verified infrastructure and authentication.
-Location scopes, clinical rules, inventory and synchronization remain outside the implemented scope. Authoritative Nigerian CMAM/IMAM documents must
+Stage 4 adds location hierarchy and scoped RBAC to the verified infrastructure, authentication,
+staff profiles and global access. Clinical rules, inventory and synchronization remain outside the implemented scope. Authoritative Nigerian CMAM/IMAM documents must
 be reviewed before the clinical/database model is designed.
 
 ## Prerequisites
@@ -166,8 +166,8 @@ Start dedicated ephemeral services on ports 55433 and 6380:
 
 ```powershell
 docker compose -f compose.test.yaml up -d --wait
-$env:TEST_DATABASE_URL = "postgresql+asyncpg://cmam_test:test_only_password@localhost:55433/cmam_dhrs_test"
-$env:TEST_REDIS_URL = "redis://localhost:6380/0"
+$env:TEST_DATABASE_URL = "postgresql+asyncpg://cmam_test:test_only_password@127.0.0.1:55433/cmam_dhrs_test"
+$env:TEST_REDIS_URL = "redis://127.0.0.1:6380/0"
 uv run --frozen pytest -q
 Remove-Item Env:TEST_DATABASE_URL, Env:TEST_REDIS_URL
 docker compose -f compose.test.yaml down
@@ -470,15 +470,14 @@ access.assignments.manage
 ```
 
 The only seeded role is `system_administrator` (System Administrator): global, active, system,
-with all nine permissions. It receives authority through the ordinary permission engine.
+with all 13 permissions after Stage 4 (nine introduced in Stage 3). It receives authority through the ordinary permission engine.
 System roles and their permission sets are immutable through the API. Custom roles can be created,
 renamed and deactivated; their codes are immutable. Permission replacement validates every code
 before changing membership and commits atomically. No permission-write or role-delete API exists.
 Treat `access.roles.manage` and `access.assignments.manage` as powerful administrative privileges.
 
-Stage 3 stores only global assignments. `scope_mode=location` is structurally supported but cannot
-be assigned. No geographic entities, location UUIDs or polymorphic scope identifiers are present.
-Stage 4 can introduce a separate assignment table with real location foreign keys.
+Stage 3 introduced global assignments. Stage 4 adds separate location assignments with real
+location foreign keys; global and location roles cannot be assigned through the other scope API.
 
 ### Database and concurrency rules
 
@@ -618,4 +617,155 @@ revocation reasons are persisted on assignment history; disable reasons are vali
 persisted as an audit record in this stage. These operational logs are not immutable business audit.
 
 See [STAGE3_VERIFICATION.md](STAGE3_VERIFICATION.md) for executed regression, concurrency,
-migration, CLI, HTTP and Docker evidence. No Stage 4 geographic or clinical work is included.
+migration, CLI, HTTP and Docker evidence. See the Stage 4 section below for location hierarchy and scoped access. Clinical work remains deferred.
+
+
+## Stage 4: location hierarchy and scoped access
+
+One `locations` table represents the administrative hierarchy and facilities. A self-referencing
+parent FK makes ancestry, descendants, and authorization share one consistent structure without
+attaching access scope to account or staff-profile fields. Access assignments are authority, not
+employment postings. No staff-posting model, clinical fields, actual geography, programme roles,
+or geography importer is included.
+
+| Type | Allowed parent |
+| --- | --- |
+| state | None |
+| lga | state |
+| ward | lga |
+| community | ward |
+| facility | community, ward, or lga |
+
+Names are trimmed, nonblank Unicode (including spaces, apostrophes and hyphens), up to 150 characters.
+Codes are optional, trimmed uppercase, nonblank when supplied, and at most 100 characters. A code
+is unique within its type. Names are case-insensitively unique within `(parent, type)`, including
+root states. Inactive rows retain both uniqueness reservations. No official code is invented.
+Ordinary PATCH accepts only name/code. Both type and parent are immutable after creation, preventing
+self-parenting, cycles, and retrospective changes to historical authorization scopes. There is no
+physical-delete endpoint. Reorganisation requires a separately designed future workflow.
+
+Deactivation rejects active direct children and never cascades. Reactivation requires an active
+parent. Child creation and new assignments require active target parents/locations respectively.
+Existing assignments and their authority survive location deactivation; explicitly revoke the
+assignment to remove access. This separates geographic lifecycle from authorization lifecycle.
+
+Revision `4d82a91e7c06` extends `3b7c91d04e62`. It adds `locations` and
+`location_role_assignments`, with UUID primary keys, RESTRICT parent/account/role/location/actor
+FKs, type/root/self-parent/nonblank/code checks, case-insensitive sibling/root name indexes,
+`(type,code)` uniqueness, parent/type/active indexes, and assignment user-history, role/revoked,
+location/revoked indexes. An active `(account,role,location)` partial unique index prevents duplicate
+grants. A constant `role_scope=location` composite FK to `roles(id,scope_mode)` enforces role scope.
+Revocation records remain stored with timestamp, actor, and reason. Any assignment history in either
+table blocks role scope-mode changes. Downgrading Stage 4 removes its tables/data and four permission
+codes (including their role links), preserving Stage 1-3 accounts, staff, roles and global assignments.
+Use downgrade only in isolated tests or an explicitly planned rollback.
+
+Four new code-controlled permissions are seeded idempotently and granted to the ordinary global
+`system_administrator` role:
+
+- `locations.read`
+- `locations.manage`
+- `access.location_assignments.read`
+- `access.location_assignments.manage`
+
+`AccessService.has_permission(user_id, code, location_id=None)` remains usable outside FastAPI.
+Without a location only global roles apply. With a target, active global roles or active location
+roles at the target/any ancestor may grant the permission. The account must be active. Permissions
+flow downward only; sibling branches and ancestors are excluded. Role deactivation, permission
+replacement and assignment revocation take effect with the existing JWT. JWTs carry no authority
+claims and Redis does not cache authorization. Inactive locations do not suppress existing grants.
+`require_location_permission(code)` provides the reusable path-based FastAPI dependency.
+
+PostgreSQL recursive CTEs resolve ancestry and visible descendants. UNION deduplicates overlapping
+scopes and terminates even if externally corrupted data contains a cycle. Queries apply visibility
+before search, counting and pagination. No entire national hierarchy is loaded into Python.
+See [PostgreSQL recursive queries](https://www.postgresql.org/docs/17/queries-with.html).
+
+State creation requires global `locations.manage`; child creation requires that permission at its
+parent. Update/deactivate/reactivate require it at the target. Assignment grant and revoke require
+`access.location_assignments.manage` at the target and every permission in the delegated role at
+that same target. An effective global system administrator can administer all scopes. Location
+roles never authorize the existing unscoped staff/role-management APIs. All administrative writes
+use the existing shared transaction advisory lock and revalidate current authentication and
+permission inside the transaction, covering concurrent role/location deactivation and grants.
+
+### Stage 4 endpoints
+
+All paths below start with `/api/v1`. Bearer authentication, standard errors and `no-store` apply.
+Lists use `{items,total,page,page_size}`, default 25, maximum 100.
+
+| Method/path | Behavior |
+| --- | --- |
+| GET /locations | Scoped list; type, parent_id, is_active, search (literal name substring), pagination |
+| POST /locations | Create location; type, name, optional parent_id/code; 201 |
+| GET /locations/{location_id} | Read authorized location |
+| PATCH /locations/{location_id} | Name/code only; code may be cleared with null |
+| POST /locations/{location_id}/deactivate | Reject active children; preserve assignments |
+| POST /locations/{location_id}/reactivate | Reject inactive parent |
+| GET /locations/{location_id}/children | Direct children; type/is_active and pagination |
+| GET /locations/{location_id}/ancestors | Root-to-parent order, authorized ancestors only, paginated |
+| GET /locations/{location_id}/descendants | Descendants excluding root; type/is_active and pagination |
+| GET /access/location-assignments | Scoped history; user_id, role_id, location_id, status=active/revoked, pagination |
+| POST /access/location-assignments | user_id, role_code, location_id; 201 |
+| POST /access/location-assignments/{assignment_id}/revoke | Nonblank reason; preserves history |
+| GET /access/me | Existing global roles/permissions plus deterministic location_scopes |
+
+Ancestors outside the caller's readable scopes are omitted, so scoped breadcrumbs may be partial.
+A detail's parent UUID is structural context, not permission to read that parent. The bounded,
+root-specific descendants endpoint provides hierarchy exploration; no separate nested `/tree`
+endpoint is needed. Assignment lists use assignment-read authority, independently of location-read.
+An actor with no applicable list permission receives 403; filters within an authorized list can
+return zero without disclosing hidden counts.
+
+`/access/me` preserves `permissions` as global permissions and adds summaries like:
+
+```json
+{
+  "user_id": "<account UUID>",
+  "global_roles": [],
+  "permissions": [],
+  "location_scopes": [{
+    "assignment_id": "<assignment UUID>",
+    "location": {"id":"<state UUID>","type":"state","name":"Synthetic State A","code":null,"parent_id":null,"is_active":true},
+    "role": {"code":"example_location_reader","name":"Example Location Reader"},
+    "permissions": ["locations.read"]
+  }]
+}
+```
+
+### Synthetic development example
+
+Use only on a development database. These are examples, not seeded production locations. Obtain
+`$headers` through the earlier login example and use an existing worker's `$staff.user_account_id`.
+
+```powershell
+$base = "http://localhost:8001/api/v1"
+$state = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body '{"type":"state","name":"Synthetic State A"}'
+$lgaBody = @{ type="lga"; name="Synthetic LGA A1"; parent_id=$state.id } | ConvertTo-Json
+$lga = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $lgaBody
+$wardBody = @{ type="ward"; name="Synthetic Ward A1W1"; parent_id=$lga.id } | ConvertTo-Json
+$ward = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $wardBody
+$communityBody = @{ type="community"; name="Synthetic Community A"; parent_id=$ward.id } | ConvertTo-Json
+$community = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $communityBody
+$facilityBody = @{ type="facility"; name="Synthetic Facility A"; parent_id=$community.id } | ConvertTo-Json
+$facility = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $facilityBody
+
+$role = Invoke-RestMethod -Method Post "$base/access/roles" -Headers $headers -ContentType "application/json" -Body '{"code":"example_location_reader","name":"Example Location Reader","scope_mode":"location"}'
+Invoke-RestMethod -Method Put "$base/access/roles/$($role.id)/permissions" -Headers $headers -ContentType "application/json" -Body '{"permission_codes":["locations.read"]}'
+$body = @{ user_id=$staff.user_account_id; role_code=$role.code; location_id=$state.id } | ConvertTo-Json
+$assignment = Invoke-RestMethod -Method Post "$base/access/location-assignments" -Headers $headers -ContentType "application/json" -Body $body
+
+# After logging in as the scoped worker, use that worker's headers:
+Invoke-RestMethod "$base/access/me" -Headers $workerHeaders
+Invoke-RestMethod "$base/locations?type=facility&is_active=true&page_size=25" -Headers $workerHeaders
+Invoke-RestMethod "$base/locations/$($facility.id)/ancestors" -Headers $workerHeaders
+# As administrator, revoke; the worker's existing JWT immediately loses this grant:
+Invoke-RestMethod -Method Post "$base/access/location-assignments/$($assignment.id)/revoke" -Headers $headers -ContentType "application/json" -Body '{"reason":"Example scope ended"}'
+```
+
+Operational events include LOCATION_CREATED, LOCATION_UPDATED, LOCATION_DEACTIVATED,
+LOCATION_REACTIVATED, LOCATION_ROLE_ASSIGNED, LOCATION_ROLE_REVOKED and LOCATION_AUTHZ_DENIED.
+Safe actor, assignment, location, target-user UUIDs and role codes provide context; names, reasons,
+credentials and tokens are excluded. These logs remain separate from a future immutable audit domain.
+See [STAGE4_VERIFICATION.md](STAGE4_VERIFICATION.md) for executed evidence and the acceptance checklist.
+Stage 5 has not been implemented.

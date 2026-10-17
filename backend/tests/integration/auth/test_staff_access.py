@@ -116,7 +116,7 @@ async def test_seed_bootstrap_and_access_introspection(auth_env, administrator):
     assert response.json()["global_roles"] == [
         {"code": "system_administrator", "name": "System Administrator"}
     ]
-    for path, total in [("permissions", 9), ("roles", 1)]:
+    for path, total in [("permissions", len(PERMISSIONS)), ("roles", 1)]:
         response = await auth_env.client.get(
             ACCESS + "/" + path, headers=administrator.headers, params={"page_size": 2}
         )
@@ -628,9 +628,9 @@ async def test_migration_roundtrip_seed_idempotence_and_metadata(auth_env, accou
         await connection.run_sync(verify)
     async with auth_env.database.session_factory() as db:
         assert await db.get(UserAccount, user.id) is not None
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 9
+        assert await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS)
         assert await db.scalar(select(func.count()).select_from(Role)) == 1
-        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 9
+        assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
 
 
 async def test_database_constraints_reject_invalid_access_records(

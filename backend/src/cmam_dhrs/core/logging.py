@@ -24,6 +24,9 @@ class JsonFormatter(logging.Formatter):
             "exception_type",
             "actor_account_id",
             "target_id",
+            "location_id",
+            "target_user_id",
+            "role_code",
         ):
             if hasattr(record, name):
                 payload[name] = getattr(record, name)

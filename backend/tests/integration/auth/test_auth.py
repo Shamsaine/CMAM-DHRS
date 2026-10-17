@@ -439,6 +439,8 @@ async def test_migration_downgrade_upgrade_and_indexes(auth_env):
             "roles",
             "role_permissions",
             "global_role_assignments",
+            "locations",
+            "location_role_assignments",
         }
         indexes = await connection.run_sync(
             lambda c: inspect(c).get_indexes("auth_sessions", schema=auth_env.schema)

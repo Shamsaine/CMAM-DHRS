@@ -2,6 +2,10 @@
 
 SYSTEM_ADMINISTRATOR = "system_administrator"
 PERMISSIONS = {
+    "locations.read": "Read locations",
+    "locations.manage": "Manage locations",
+    "access.location_assignments.read": "Read location role assignments",
+    "access.location_assignments.manage": "Assign and revoke location roles",
     "staff.read": "Read staff",
     "staff.create": "Create staff",
     "staff.update": "Update staff profiles",

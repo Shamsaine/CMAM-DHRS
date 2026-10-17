@@ -101,3 +101,49 @@ class GlobalRoleAssignment(UUIDPrimaryKeyMixin, Base):
         ForeignKey("user_accounts.id", ondelete="RESTRICT")
     )
     revocation_reason: Mapped[str | None] = mapped_column(String(500))
+
+
+class LocationRoleAssignment(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "location_role_assignments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["role_id", "role_scope"], ["roles.id", "roles.scope_mode"], ondelete="RESTRICT"
+        ),
+        CheckConstraint("role_scope = 'location'", name="location_only"),
+        CheckConstraint(
+            "(revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL) "
+            "OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL)",
+            name="revocation_consistent",
+        ),
+        Index(
+            "uq_location_role_assignments_active",
+            "user_account_id",
+            "role_id",
+            "location_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_location_role_assignments_user_history", "user_account_id", "assigned_at"),
+        Index("ix_location_role_assignments_role_revoked", "role_id", "revoked_at"),
+        Index("ix_location_role_assignments_location_revoked", "location_id", "revoked_at"),
+    )
+
+    user_account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT")
+    )
+    role_id: Mapped[UUID] = mapped_column()
+    role_scope: Mapped[str] = mapped_column(
+        String(16), default="location", server_default="location"
+    )
+    location_id: Mapped[UUID] = mapped_column(ForeignKey("locations.id", ondelete="RESTRICT"))
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT")
+    )
+    revoked_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT")
+    )
+    revocation_reason: Mapped[str | None] = mapped_column(String(500))

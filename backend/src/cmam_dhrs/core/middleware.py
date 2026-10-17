@@ -41,7 +41,7 @@ class RequestContextMiddleware:
                 prefix = scope["app"].state.settings.api_v1_prefix
                 if any(
                     scope["path"] == prefix + path or scope["path"].startswith(prefix + path + "/")
-                    for path in ("/auth", "/access", "/staff")
+                    for path in ("/auth", "/access", "/staff", "/locations")
                 ):
                     headers["Cache-Control"] = "no-store"
                     headers["Pragma"] = "no-cache"

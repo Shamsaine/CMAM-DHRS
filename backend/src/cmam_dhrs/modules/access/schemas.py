@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from cmam_dhrs.modules.locations.schemas import LocationSummary
+
 CleanName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
 RoleCode = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,99}$")]
 ScopeMode = Literal["global", "location"]
@@ -87,7 +89,24 @@ class EffectiveRole(BaseModel):
     name: str
 
 
+class LocationAssignmentCreate(AssignmentCreate):
+    location_id: UUID
+
+
+class LocationAssignmentView(AssignmentView):
+    location_id: UUID
+
+
+class LocationScope(BaseModel):
+    assignment_id: UUID
+    location: LocationSummary
+    role: EffectiveRole
+    permissions: list[str]
+
+
 class AccessView(BaseModel):
     user_id: UUID
     global_roles: list[EffectiveRole]
     permissions: list[str]
+
+    location_scopes: list[LocationScope] = Field(default_factory=list)
