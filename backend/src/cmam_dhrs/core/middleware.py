@@ -36,7 +36,15 @@ class RequestContextMiddleware:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
-                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
+                prefix = scope["app"].state.settings.api_v1_prefix
+                if any(
+                    scope["path"] == prefix + path or scope["path"].startswith(prefix + path + "/")
+                    for path in ("/auth", "/access", "/staff")
+                ):
+                    headers["Cache-Control"] = "no-store"
+                    headers["Pragma"] = "no-cache"
             await send(message)
 
         try:
@@ -65,9 +73,9 @@ class FoundationAPI(FastAPI):
         stack = CORSMiddleware(
             stack,
             allow_origins=settings.cors_origins,
-            allow_credentials=False,
+            allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+            allow_headers=["Content-Type", "Authorization", "X-Request-ID", "X-CSRF-Guard"],
             expose_headers=["X-Request-ID"],
         )
         return RequestContextMiddleware(stack)

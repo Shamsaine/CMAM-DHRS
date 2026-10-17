@@ -40,7 +40,9 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
 
 
 async def application_error(request: Request, exc: ApplicationError) -> JSONResponse:
-    return error_response(request, exc.status_code, exc.code, exc.message, exc.details)
+    return error_response(
+        request, exc.status_code, exc.code, exc.message, exc.details, headers=exc.headers
+    )
 
 
 async def http_error(request: Request, exc: HTTPException) -> JSONResponse:

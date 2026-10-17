@@ -16,7 +16,15 @@ class JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
             "request_id": getattr(record, "request_id", request_id_context.get()),
         }
-        for name in ("method", "path", "status_code", "duration_ms", "exception_type"):
+        for name in (
+            "method",
+            "path",
+            "status_code",
+            "duration_ms",
+            "exception_type",
+            "actor_account_id",
+            "target_id",
+        ):
             if hasattr(record, name):
                 payload[name] = getattr(record, name)
         # Exception messages/tracebacks can contain SQL parameters, secrets or health data.

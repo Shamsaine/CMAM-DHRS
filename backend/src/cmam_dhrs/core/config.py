@@ -25,6 +25,26 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     infrastructure_timeout_seconds: float = Field(default=5, gt=0, le=30)
 
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_access_token_ttl_minutes: int = Field(default=15, ge=1, le=60)
+    jwt_issuer: str = Field(default="cmam-dhrs", min_length=1, max_length=200)
+    jwt_audience: str = Field(default="cmam-dhrs-apps", min_length=1, max_length=200)
+    refresh_token_ttl_days: int = Field(default=14, ge=1, le=90)
+    activation_token_ttl_hours: int = Field(default=24, ge=1, le=72)
+    auth_cookie_name: str = Field(default="cmam_refresh", pattern=r"^[a-zA-Z0-9_]{1,64}$")
+    auth_cookie_secure: bool = True
+    auth_cookie_samesite: Literal["strict", "lax"] = "strict"
+    auth_login_account_limit: int = Field(default=5, ge=1, le=1000)
+    auth_login_ip_limit: int = Field(default=30, ge=1, le=5000)
+    auth_login_window_seconds: int = Field(default=300, ge=1, le=3600)
+    auth_rate_limit_prefix: str = Field(
+        default="cmam:auth:login", pattern=r"^[a-zA-Z0-9:_-]{1,80}$"
+    )
+
+    @property
+    def auth_cookie_path(self) -> str:
+        return f"{self.api_v1_prefix}/auth"
+
     @field_validator("api_v1_prefix")
     @classmethod
     def validate_prefix(cls, value: str) -> str:
@@ -95,6 +115,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Set a strong, randomly generated SECRET_KEY for staging/production"
                 )
+            if not self.auth_cookie_secure:
+                raise ValueError("AUTH_COOKIE_SECURE must be true in staging/production")
             if self.debug:
                 raise ValueError("DEBUG must be false in staging/production")
             if not self.redis_required:

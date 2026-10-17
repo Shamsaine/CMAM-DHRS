@@ -17,4 +17,13 @@ def test_pagination_bounds():
 
 def test_utc_and_no_premature_schema():
     assert utc_now().utcoffset() == timedelta(0)
-    assert not target_metadata.tables
+    assert set(target_metadata.tables) == {
+        "user_accounts",
+        "auth_sessions",
+        "auth_one_time_tokens",
+        "staff_profiles",
+        "permissions",
+        "roles",
+        "role_permissions",
+        "global_role_assignments",
+    }
