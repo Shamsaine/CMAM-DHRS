@@ -128,8 +128,11 @@ async def test_seed_bootstrap_and_access_introspection(auth_env, administrator):
                 administrator.user.email, StaffFields(first_name="Again", last_name="Admin")
             )
         assert exc.value.code == "ACCESS_BOOTSTRAP_UNAVAILABLE"
-        assert not await AccessService(db, auth_env.settings).has_permission(
+        assert await AccessService(db, auth_env.settings).has_permission(
             administrator.user.id, "patients.read"
+        )
+        assert not await AccessService(db, auth_env.settings).has_permission(
+            administrator.user.id, "patients.delete"
         )
     claims = jwt.decode(
         administrator.headers["Authorization"][7:], options={"verify_signature": False}

@@ -9,6 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cmam_dhrs.core.config import Settings
+from cmam_dhrs.modules.audit.events import EventCode, Source
+from cmam_dhrs.modules.audit.service import AuditContext, AuditService
 from cmam_dhrs.modules.auth.exceptions import AuthError, invalid_activation, invalid_credentials
 from cmam_dhrs.modules.auth.models import (
     AccountStatus,
@@ -49,6 +51,7 @@ class LoginResult:
 class AuthService:
     def __init__(self, db: AsyncSession, settings: Settings, redis: Redis | None = None) -> None:
         self.db = db
+        self.audit = AuditService(db)
         self.settings = settings
         self.redis = redis
         self.repo = AuthRepository(db)
@@ -177,6 +180,13 @@ class AuthService:
             user.password_hash = await hash_password(new)
             user.password_changed_at = utc_now()
             await self.repo.revoke_sessions(user.id, user.password_changed_at, "password_changed")
+            await self.audit.record_event(
+                EventCode.PASSWORD_CHANGED,
+                actor_user_id=user.id,
+                resource_type="user_account",
+                resource_id=user.id,
+                details={"sessions_revoked": True},
+            )
         logger.info("AUTH_PASSWORD_CHANGED")
 
     async def _issue_activation(self, user: UserAccount) -> SecretStr:
@@ -249,6 +259,13 @@ class AuthService:
             user.activated_at = now
             user.password_changed_at = now
             await self.repo.consume_tokens(user.id, now)
+            await self.audit.record_event(
+                EventCode.ACCOUNT_ACTIVATED,
+                actor_user_id=user.id,
+                resource_type="user_account",
+                resource_id=user.id,
+                details={},
+            )
         logger.info("AUTH_ACCOUNT_ACTIVATED")
 
     async def bootstrap(self, email: str, password: str) -> AccountView:
@@ -274,6 +291,14 @@ class AuthService:
             )
             self.db.add(user)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.ACCOUNT_ACTIVATED,
+                actor_user_id=None,
+                resource_type="user_account",
+                resource_id=user.id,
+                details={"operation": "authentication_bootstrap"},
+                context=AuditContext(Source.SCRIPT),
+            )
             result = AccountView.model_validate(user)
         logger.info("AUTH_ACCOUNT_ACTIVATED")
         return result

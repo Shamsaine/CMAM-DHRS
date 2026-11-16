@@ -1,6 +1,8 @@
 from sqlalchemy import func, select
 
 from cmam_dhrs.modules.access.service import AccessService, access_error, access_event
+from cmam_dhrs.modules.audit.events import EventCode
+from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.locations.models import Location
 from cmam_dhrs.modules.locations.repository import LocationRepository, ancestors, descendants
 from cmam_dhrs.modules.locations.schemas import LocationView
@@ -17,6 +19,7 @@ PARENTS = {
 class LocationService:
     def __init__(self, db, settings):
         self.db = db
+        self.audit = AuditService(db)
         self.access = AccessService(db, settings)
         self.repo = LocationRepository(db)
 
@@ -58,6 +61,14 @@ class LocationService:
             location = Location(**body.model_dump())
             self.db.add(location)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.LOCATION_CREATED,
+                actor_user_id=actor.user.id,
+                resource_type="location",
+                resource_id=location.id,
+                details={},
+                location_id=location.id,
+            )
             result = LocationView.model_validate(location)
         access_event("LOCATION_CREATED", actor.user.id, location.id)
         return result
@@ -76,6 +87,14 @@ class LocationService:
             for field, value in changes.items():
                 setattr(location, field, value)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.LOCATION_UPDATED,
+                actor_user_id=actor.user.id,
+                resource_type="location",
+                resource_id=location.id,
+                details={"changed_fields": sorted(changes)},
+                location_id=location.id,
+            )
             result = LocationView.model_validate(location)
         access_event("LOCATION_UPDATED", actor.user.id, location_id)
         return result
@@ -93,6 +112,13 @@ class LocationService:
                 raise access_error("LOCATION_PARENT_INACTIVE", "Reactivate the parent first.")
             location.is_active = active
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.LOCATION_REACTIVATED if active else EventCode.LOCATION_DEACTIVATED,
+                actor_user_id=actor.user.id,
+                resource_type="location",
+                resource_id=location.id,
+                location_id=location.id,
+            )
             result = LocationView.model_validate(location)
         access_event(
             "LOCATION_REACTIVATED" if active else "LOCATION_DEACTIVATED", actor.user.id, location_id

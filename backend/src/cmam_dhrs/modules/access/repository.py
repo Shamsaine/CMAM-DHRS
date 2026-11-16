@@ -21,10 +21,11 @@ class AccessRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def administration_lock(self):
+    async def administration_lock(self, *, shared=False):
         # Transaction-scoped, shared by every administrative mutation and CLI bootstrap.
         # Acquire before any account/session/role row lock. READ COMMITTED sees the prior commit.
-        await self.db.execute(text("SELECT pg_advisory_xact_lock(20760302)"))
+        function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+        await self.db.execute(text(f"SELECT {function}(20760302)"))
 
     def effective_roles_query(self, user_id: UUID):
         return (

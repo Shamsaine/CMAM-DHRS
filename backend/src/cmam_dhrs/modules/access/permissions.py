@@ -2,6 +2,14 @@
 
 SYSTEM_ADMINISTRATOR = "system_administrator"
 PERMISSIONS = {
+    "patients.read": "Read patient identities",
+    "patients.create": "Register patient identities",
+    "patients.update": "Update patient identities and caregivers",
+    "sfp.admissions.read": "Read SFP admissions",
+    "sfp.admissions.create": "Create SFP admissions",
+    "sfp.admissions.correct": "Correct SFP admission details",
+    "audit.read": "Read audit events",
+    "reference_data.manage": "Manage reference data",
     "locations.read": "Read locations",
     "locations.manage": "Manage locations",
     "access.location_assignments.read": "Read location role assignments",

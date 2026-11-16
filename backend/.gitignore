@@ -13,3 +13,4 @@ dist/
 *.egg-info/
 .verification/
 STAGE1_VERIFICATION.md
+STAGE*

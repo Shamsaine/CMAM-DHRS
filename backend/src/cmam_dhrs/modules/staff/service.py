@@ -4,6 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from cmam_dhrs.core.config import Settings
 from cmam_dhrs.core.exceptions import ApplicationError
 from cmam_dhrs.modules.access.service import AccessService, access_event
+from cmam_dhrs.modules.audit.events import EventCode
+from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.auth.models import AccountStatus, UserAccount
 from cmam_dhrs.modules.auth.repository import AuthRepository
 from cmam_dhrs.modules.staff.models import StaffProfile
@@ -27,6 +29,7 @@ def conflict(exc: IntegrityError):
 class StaffService:
     def __init__(self, db: AsyncSession, settings: Settings):
         self.db = db
+        self.audit = AuditService(db)
         self.access = AccessService(db, settings)
         self.repo = StaffRepository(db)
         self.auth = AuthRepository(db)
@@ -62,6 +65,13 @@ class StaffService:
                 staff = StaffProfile(user_account_id=user.id, **body.model_dump(exclude={"email"}))
                 self.db.add(staff)
                 await self.db.flush()
+                await self.audit.record_event(
+                    EventCode.STAFF_CREATED,
+                    actor_user_id=actor.user.id,
+                    resource_type="staff",
+                    resource_id=staff.id,
+                    details={},
+                )
                 result = staff_view(staff, user)
         except IntegrityError as exc:
             raise conflict(exc) from None
@@ -79,6 +89,13 @@ class StaffService:
                 for key, value in changes.items():
                     setattr(staff, key, value)
                 await self.db.flush()
+                await self.audit.record_event(
+                    EventCode.STAFF_UPDATED,
+                    actor_user_id=actor.user.id,
+                    resource_type="staff",
+                    resource_id=staff.id,
+                    details={"changed_fields": sorted(changes)},
+                )
                 result = staff_view(staff, user)
         except IntegrityError as exc:
             raise conflict(exc) from None
@@ -98,6 +115,13 @@ class StaffService:
             await self.auth.revoke_sessions(user.id, now, "account_disabled")
             await self.auth.consume_tokens(user.id, now)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.STAFF_ACCOUNT_DISABLED,
+                actor_user_id=actor.user.id,
+                resource_type="staff",
+                resource_id=staff.id,
+                details={},
+            )
             result = staff_view(staff, user)
         access_event("STAFF_ACCOUNT_DISABLED", actor.user.id, staff_id)
         return result
@@ -116,6 +140,13 @@ class StaffService:
                 else AccountStatus.PENDING
             )
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.STAFF_ACCOUNT_REACTIVATED,
+                actor_user_id=actor.user.id,
+                resource_type="staff",
+                resource_id=staff.id,
+                details={},
+            )
             result = staff_view(staff, user)
         access_event("STAFF_ACCOUNT_REACTIVATED", actor.user.id, staff_id)
         return result

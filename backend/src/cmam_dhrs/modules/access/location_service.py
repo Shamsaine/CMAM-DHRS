@@ -6,6 +6,7 @@ from cmam_dhrs.modules.access.models import LocationRoleAssignment
 from cmam_dhrs.modules.access.permissions import SYSTEM_ADMINISTRATOR
 from cmam_dhrs.modules.access.schemas import LocationAssignmentView
 from cmam_dhrs.modules.access.service import AccessService, access_error, access_event
+from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.auth.repository import AuthRepository
 from cmam_dhrs.modules.locations.models import Location
 from cmam_dhrs.shared.datetime import utc_now
@@ -115,6 +116,14 @@ class LocationAssignmentService(AccessService):
             )
             self.db.add(assignment)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.LOCATION_ROLE_ASSIGNED,
+                actor_user_id=actor.user.id,
+                resource_type="location_role_assignment",
+                resource_id=assignment.id,
+                details={"role_code": role.code, "target_user_id": str(assignment.user_account_id)},
+                location_id=assignment.location_id,
+            )
             result = LocationAssignmentView.model_validate(assignment)
         assignment_event("LOCATION_ROLE_ASSIGNED", actor, assignment, role)
         return result
@@ -132,6 +141,14 @@ class LocationAssignmentService(AccessService):
             assignment.revoked_by_user_id = actor.user.id
             assignment.revocation_reason = reason
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.LOCATION_ROLE_REVOKED,
+                actor_user_id=actor.user.id,
+                resource_type="location_role_assignment",
+                resource_id=assignment.id,
+                details={"role_code": role.code, "target_user_id": str(assignment.user_account_id)},
+                location_id=assignment.location_id,
+            )
             result = LocationAssignmentView.model_validate(assignment)
         assignment_event("LOCATION_ROLE_REVOKED", actor, assignment, role)
         return result

@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-from sqlalchemy import delete, select, true
+from sqlalchemy import delete, false, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cmam_dhrs.core.config import Settings
@@ -21,6 +21,8 @@ from cmam_dhrs.modules.access.schemas import (
     RolePatch,
     RoleView,
 )
+from cmam_dhrs.modules.audit.events import EventCode, Source
+from cmam_dhrs.modules.audit.service import AuditContext, AuditService
 from cmam_dhrs.modules.auth.models import AccountStatus
 from cmam_dhrs.modules.auth.repository import AuthRepository
 from cmam_dhrs.modules.auth.schemas import normalize_email
@@ -42,6 +44,7 @@ def access_event(event: str, actor_id: UUID, target_id: UUID):
 class AccessService:
     def __init__(self, db: AsyncSession, settings: Settings):
         self.db = db
+        self.audit = AuditService(db)
         self.settings = settings
         self.repo = AccessRepository(db)
 
@@ -88,6 +91,14 @@ class AccessService:
             yield
 
     @asynccontextmanager
+    async def scoped_mutation(self, actor: Principal):
+        """Domain writes share the RBAC guard; administrative changes hold it exclusively."""
+        async with self.db.begin():
+            await self.repo.administration_lock(shared=True)
+            await AuthService(self.db, self.settings).lock_principal(actor)
+            yield
+
+    @asynccontextmanager
     async def administration(
         self, actor: Principal, permission: str, location_id: UUID | None = None
     ):
@@ -95,13 +106,15 @@ class AccessService:
             await self.require(actor.user.id, permission, location_id)
             yield
 
-    async def scope_filter(self, user_id: UUID, code: str, column):
+    async def scope_filter(self, user_id: UUID, code: str, column, *, allow_empty=False):
         """Caller owns transaction. Apply this predicate before counting/pagination."""
         if code not in PERMISSIONS:
             await self.require(user_id, code)
         if code in await self.repo.effective_permissions(user_id):
             return true()
         if not await self.db.scalar(self.repo.scope_roots(user_id, code).limit(1)):
+            if allow_empty:
+                return false()
             await self.require(user_id, code)
         visible = self.repo.visible_locations(user_id, code)
         return column.in_(select(visible.c.id))
@@ -171,6 +184,13 @@ class AccessService:
             role = Role(**body.model_dump(), is_system=False, is_active=True)
             self.db.add(role)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.ROLE_CREATED,
+                actor_user_id=actor.user.id,
+                resource_type="role",
+                resource_id=role.id,
+                details={"role_code": role.code},
+            )
             result = await self._detail(role)
         access_event("ROLE_CREATED", actor.user.id, role.id)
         return result
@@ -187,9 +207,25 @@ class AccessService:
                     "ACCESS_ROLE_SCOPE_INVALID",
                     "A role with assignment history cannot change scope mode.",
                 )
+            was_active = role.is_active
             for key, value in changes.items():
                 setattr(role, key, value)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.ROLE_UPDATED,
+                actor_user_id=actor.user.id,
+                resource_type="role",
+                resource_id=role.id,
+                details={"role_code": role.code, "changed_fields": sorted(changes)},
+            )
+            if role.is_active != was_active:
+                await self.audit.record_event(
+                    EventCode.ROLE_REACTIVATED if role.is_active else EventCode.ROLE_DEACTIVATED,
+                    actor_user_id=actor.user.id,
+                    resource_type="role",
+                    resource_id=role.id,
+                    details={"role_code": role.code},
+                )
             result = await self._detail(role)
         access_event("ROLE_UPDATED", actor.user.id, role_id)
         return result
@@ -210,6 +246,13 @@ class AccessService:
                 [RolePermission(role_id=role_id, permission_id=p.id) for p in permissions]
             )
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.ROLE_PERMISSIONS_CHANGED,
+                actor_user_id=actor.user.id,
+                resource_type="role",
+                resource_id=role.id,
+                details={"role_code": role.code, "changed_fields": ["permission_codes"]},
+            )
             result = await self._detail(role)
         access_event("ROLE_PERMISSIONS_CHANGED", actor.user.id, role_id)
         return result
@@ -256,6 +299,13 @@ class AccessService:
             )
             self.db.add(assignment)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.GLOBAL_ROLE_ASSIGNED,
+                actor_user_id=actor.user.id,
+                resource_type="global_role_assignment",
+                resource_id=assignment.id,
+                details={"role_code": role.code, "target_user_id": str(assignment.user_account_id)},
+            )
             result = AssignmentView.model_validate(assignment)
         access_event("GLOBAL_ROLE_ASSIGNED", actor.user.id, assignment.id)
         return result
@@ -274,6 +324,13 @@ class AccessService:
             assignment.revoked_by_user_id = actor.user.id
             assignment.revocation_reason = reason
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.GLOBAL_ROLE_REVOKED,
+                actor_user_id=actor.user.id,
+                resource_type="global_role_assignment",
+                resource_id=assignment.id,
+                details={"role_code": role.code, "target_user_id": str(assignment.user_account_id)},
+            )
             result = AssignmentView.model_validate(assignment)
         access_event("GLOBAL_ROLE_REVOKED", actor.user.id, assignment_id)
         return result
@@ -313,6 +370,7 @@ class AccessService:
             staff = await self.db.scalar(
                 select(StaffProfile).where(StaffProfile.user_account_id == user.id)
             )
+            created_staff = staff is None
             if staff is None:
                 if profile.staff_identifier and await self.db.scalar(
                     select(StaffProfile.id).where(
@@ -329,6 +387,31 @@ class AccessService:
             )
             self.db.add(assignment)
             await self.db.flush()
+            await self.audit.record_event(
+                EventCode.GLOBAL_ROLE_ASSIGNED,
+                actor_user_id=None,
+                resource_type="global_role_assignment",
+                resource_id=assignment.id,
+                details={"role_code": role.code, "target_user_id": str(user.id)},
+                context=AuditContext(Source.SCRIPT),
+            )
+            await self.audit.record_event(
+                EventCode.SYSTEM_ADMIN_BOOTSTRAPPED,
+                actor_user_id=None,
+                resource_type="global_role_assignment",
+                resource_id=assignment.id,
+                details={"target_user_id": str(user.id)},
+                context=AuditContext(Source.SCRIPT),
+            )
+            if created_staff:
+                await self.audit.record_event(
+                    EventCode.STAFF_CREATED,
+                    actor_user_id=None,
+                    resource_type="staff",
+                    resource_id=staff.id,
+                    details={},
+                    context=AuditContext(Source.SCRIPT),
+                )
             result = AssignmentView.model_validate(assignment)
         access_event("GLOBAL_ROLE_ASSIGNED", user.id, assignment.id)
         return result
