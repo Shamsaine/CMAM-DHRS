@@ -293,6 +293,48 @@ class CmamService:
         )
         return enrollment
 
+    async def correct_component_enrollment_end_date(self, enrollment_id, ended_on, actor_user_id):
+        """Correct an ended enrollment's effective date within its caller-owned transaction."""
+        self._require_transaction()
+        enrollment_ref = await self.db.scalar(
+            select(ComponentEnrollment.episode_id).where(ComponentEnrollment.id == enrollment_id)
+        )
+        if enrollment_ref is None:
+            raise cmam_error("CMAM_ENROLLMENT_NOT_FOUND", "Component enrollment not found.", 404)
+        await self._episode_lock(enrollment_ref)
+        episode = await self._lock_episode(enrollment_ref)
+        enrollment = await self.db.scalar(
+            select(ComponentEnrollment)
+            .where(ComponentEnrollment.id == enrollment_id)
+            .with_for_update()
+        )
+        if enrollment.ended_on is None:
+            raise cmam_error(
+                "CMAM_ENROLLMENT_NOT_ENDED",
+                "An active component enrollment has no end date to correct.",
+            )
+        if ended_on < enrollment.enrolled_on or ended_on < episode.opened_on:
+            raise cmam_error(
+                "CMAM_ENROLLMENT_DATE_INVALID", "Enrollment end date precedes its start.", 400
+            )
+        if ended_on != enrollment.ended_on:
+            enrollment.ended_on = ended_on
+            await self.db.flush()
+            component = await self.db.get(ProgrammeComponent, enrollment.component_id)
+            await self.audit.record_event(
+                EventCode.CMAM_COMPONENT_ENROLLMENT_END_DATE_CORRECTED,
+                actor_user_id=actor_user_id,
+                resource_type="component_enrollment",
+                resource_id=enrollment.id,
+                location_id=enrollment.service_location_id,
+                details={
+                    "component_code": component.code,
+                    "episode_id": str(episode.id),
+                    "changed_fields": ["ended_on"],
+                },
+            )
+        return enrollment
+
     async def _episode_lock(self, episode_id, *, exclusive=False):
         key = int.from_bytes(
             blake2b(f"cmam:episode:{episode_id}".encode(), digest_size=8).digest(),

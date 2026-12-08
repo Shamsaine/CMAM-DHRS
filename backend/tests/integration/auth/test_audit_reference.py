@@ -244,7 +244,12 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
     )["total"] == 2
     await request(auth_env, administrator, "POST", REF + "/sets/example_list/deactivate")
     remaining_sets = await request(auth_env, headers, "GET", REF + "/sets")
-    assert [item["code"] for item in remaining_sets["items"]] == ["sex", "sfp_entry_category"]
+    assert [item["code"] for item in remaining_sets["items"]] == [
+        "sex",
+        "sfp_entry_category",
+        "sfp_exit_category",
+        "sfp_intervention_type",
+    ]
     await request(auth_env, headers, "GET", REF + "/sets/example_list", 404)
     await request(auth_env, headers, "GET", REF + "/sets/example_list/values", 404)
     assert not (await request(auth_env, administrator, "GET", REF + "/sets/example_list"))[
@@ -424,7 +429,11 @@ async def test_explicit_rollback_removes_business_and_audit(auth_env):
             await db.scalar(
                 select(func.count())
                 .select_from(ReferenceSet)
-                .where(ReferenceSet.code.notin_(["sex", "sfp_entry_category"]))
+                .where(
+                    ReferenceSet.code.notin_(
+                        ["sex", "sfp_entry_category", "sfp_intervention_type", "sfp_exit_category"]
+                    )
+                )
             )
             == 0
         )
@@ -655,14 +664,18 @@ async def test_stage5_roundtrip_seed_metadata_and_preserved_prior_data(auth_env,
     await auth_env.migrate()
     async with auth_env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 21
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 33
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
         assert (
             await db.scalar(
                 select(func.count())
                 .select_from(ReferenceSet)
-                .where(ReferenceSet.code.notin_(["sex", "sfp_entry_category"]))
+                .where(
+                    ReferenceSet.code.notin_(
+                        ["sex", "sfp_entry_category", "sfp_intervention_type", "sfp_exit_category"]
+                    )
+                )
             )
             == 0
         )

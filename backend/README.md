@@ -1387,3 +1387,201 @@ reporting and offline synchronization remain deferred. See
 [STAGE8_VERIFICATION.md](STAGE8_VERIFICATION.md) for the migration, test, Docker and acceptance
 evidence. Do not downgrade Stage 8 after real admission history has been recorded without a
 deliberate retention/migration plan.
+
+## Stage 9 - SFP follow-up visits and anthropometry
+
+Stage 9 records each follow-up as an `SfpFollowUpVisit` child of one `SfpAdmission`:
+
+```text
+Patient -> CmamEpisode -> ComponentEnrollment -> SfpAdmission -> SfpFollowUpVisit (many)
+```
+
+The visit table contains only `sfp_admission_id`, `visit_date`, `weight_kg`, `height_cm`,
+`muac_mm`, `wfh_value`, `wfh_reference_standard`, `remarks`, and the shared UUID and timestamps.
+It does not repeat Patient, Episode, enrollment, location, actor, or admission baseline columns.
+The restrictive foreign key preserves visit history; there is no ordinary DELETE endpoint and no
+unique visit-date constraint. Multiple visits may be recorded on the same date, and there is no
+maximum number of visits. Histories sort by visit date, creation timestamp, then visit ID.
+
+Measurements use the same storage precision as admission: weight `NUMERIC(7,3)` in kilograms,
+height `NUMERIC(7,2)` in centimetres, integer MUAC in millimetres, and WFH `NUMERIC(7,3)` with the
+distinct `who_z_score` or `nchs_percent_median` code. WFH and its reference code are paired;
+negative WHO z-scores are valid, while negative physical measurements and negative NCHS
+percent-of-median values are rejected. All measurement fields may be omitted, including together;
+the required measurement combination is not yet defined by validated programme policy. WFH is
+stored as supplied and never calculated from weight or height.
+
+Visit date records when the visit occurred, separate from server `created_at` and `updated_at`.
+Dates before admission and future dates are rejected; no monthly interval or height cadence is
+enforced. The admission's original measurements remain on the nested `admission` object in both
+the visit detail and visit-history responses. Corrections can change visit data and date, but never
+the admission link or its baseline. A correction must include the returned `expected_updated_at`
+timestamp; stale corrections receive HTTP 409.
+
+The API is:
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions/{admission_id}/visits` | `sfp.visits.create` at the enrollment service location, plus existing `patients.read` visibility |
+| GET | `/api/v1/sfp/admissions/{admission_id}/visits` | `sfp.visits.read` and `patients.read` visibility |
+| GET | `/api/v1/sfp/visits/{visit_id}` | `sfp.visits.read` and `patients.read` visibility |
+| PATCH | `/api/v1/sfp/visits/{visit_id}` | `sfp.visits.read`, `sfp.visits.correct`, and `patients.read` visibility |
+
+Example request:
+
+```json
+{
+  "visit_date": "2026-11-16",
+  "weight_kg": "12.625",
+  "height_cm": "94.20",
+  "muac_mm": 119,
+  "wfh_value": "-1.875",
+  "wfh_reference_standard": "who_z_score",
+  "remarks": "Recorded as written on the treatment card"
+}
+```
+
+Example response fields include `id`, `sfp_admission_id`, `visit_date`, measurements, `remarks`,
+`created_at`, `updated_at`, and a nested `admission` containing Patient and enrollment context plus
+admission baseline measurements. The history endpoint wraps visits in the existing paginated
+response and includes that same admission context. List filters are `visit_date_from` and
+`visit_date_to`.
+
+Migration `2c9f7e4b6a10` adds `sfp_follow_up_visits` and the three system-controlled visit
+permissions. The migration grants them only to the existing system administrator role; facility
+role assignments require the approved role matrix. Visit create and correction use the existing
+RBAC mutation guard, admission/service-location/Patient visibility scopes, and immutable audit
+service. Events are `SFP.FOLLOW_UP_VISIT_CREATED` and `SFP.FOLLOW_UP_VISIT_CORRECTED`; metadata
+includes record and linkage IDs, location, visit date, and changed field names. Anthropometric
+values, WFH reference values, remarks, and before/after clinical values are excluded. Audit and
+visit writes share one request transaction.
+
+New visits require the linked supplementary-feeding enrollment to remain active; ended admissions
+retain authorized read access to prior visits. Stage 9 does not reopen or end episodes or
+enrollments. No idempotency mechanism exists in the project, so retrying a POST can create another
+visit; clients should avoid blind retries. The API intentionally does not deduplicate by admission
+and date because multiple same-day sessions are valid.
+
+The source summary supplied in the Stage 9 brief maps the treatment-card Date, Weight, Height,
+MUAC, WFH, and Remarks columns to these fields. The cited handout files were not present in the
+repository, so no additional fields or current national clinical rules were inferred. Iron,
+medicines, vaccines, EPI, rations, referrals, discharge, reminders, and supervisory checklist
+workflows remain out of scope. Confirm measurement combinations and frequency, height cadence when
+WFH is used, WFH standard policy, beneficiary-group differences, and facility-role assignments
+with programme stakeholders. See [STAGE9_VERIFICATION.md](STAGE9_VERIFICATION.md) for actual
+migration, regression, runtime, and security verification results. Do not downgrade Stage 9 after
+follow-up history exists; the migration explicitly refuses to drop non-empty visit history.
+
+## Stage 10 - SFP intervention recording and ration issues
+
+Stage 10 records source-form intervention events and beneficiary ration issues under an existing
+`SfpAdmission`. Neither record duplicates Patient identity, admission baselines, enrollment,
+service location, or actor identity. These are recording functions: they do not prescribe, schedule,
+recommend, calculate or approve interventions or ration quantities.
+
+`SfpInterventionRecord` stores the linked admission, a controlled intervention category reference,
+the date recorded as given/provided, and an optional short description for the `other` category.
+The provisional system reference set `sfp_intervention_type` contains `vitamin_a`, `mebendazole`,
+`measles_vaccination`, `epi_update`, and `other`, following the treatment-card source summary. It
+contains no dosage, schedule, eligibility or treatment rules. These categories await programme
+validation. The ambiguous Iron column was not interpreted or modeled.
+
+`SfpRationIssue` stores the linked admission, distribution date, ration type as recorded, positive
+Decimal quantity (`NUMERIC(14,3)`), and a separately recorded unit. Type and unit are bounded
+text; there is no approved commodity catalogue or unit list. Multiple items and multiple issues on
+one date are supported without a 13-week or record-count limit. Ration records do not include
+anthropometric measurements and do not change stock; no inventory ledger, stock deduction or
+ration calculation exists.
+
+The API is:
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions/{admission_id}/interventions` | `sfp.interventions.create` |
+| GET | `/api/v1/sfp/admissions/{admission_id}/interventions` | `sfp.interventions.read` |
+| GET | `/api/v1/sfp/interventions/{record_id}` | `sfp.interventions.read` |
+| PATCH | `/api/v1/sfp/interventions/{record_id}` | `sfp.interventions.read` and `sfp.interventions.correct` |
+| POST | `/api/v1/sfp/admissions/{admission_id}/ration-issues` | `sfp.rations.create` |
+| GET | `/api/v1/sfp/admissions/{admission_id}/ration-issues` | `sfp.rations.read` |
+| GET | `/api/v1/sfp/ration-issues/{record_id}` | `sfp.rations.read` |
+| PATCH | `/api/v1/sfp/ration-issues/{record_id}` | `sfp.rations.read` and `sfp.rations.correct` |
+
+All routes also enforce existing Patient visibility and service-location scope. New records require
+an active supplementary-feeding enrollment and an event date on or after admission that is not in
+the future. Authorized historical reads and corrections remain available after enrollment end.
+Corrections use `expected_updated_at`; stale corrections return HTTP 409. There are no DELETE
+routes. All six new permissions are separate and initially granted only to `system_administrator`.
+
+Audit events are `SFP.INTERVENTION_RECORDED`, `SFP.INTERVENTION_CORRECTED`,
+`SFP.RATION_ISSUE_RECORDED`, and `SFP.RATION_ISSUE_CORRECTED`. Metadata carries identifiers,
+location, event/distribution date, and changed field names. Intervention descriptions, ration type,
+quantity, unit, measurements, and before/after values are excluded. Business writes and audit events
+share the caller-owned transaction; audit failure rolls back each mutation.
+
+Migration `4a9e6d1c7b32` follows Stage 9 head `2c9f7e4b6a10`, adds the two record tables and
+controlled intervention references, and safely refuses downgrade if either history table is
+non-empty. No general idempotency mechanism exists: retrying a successful ration POST can create a
+duplicate issue, and the API makes no offline or retry-safety claim.
+
+Confirm the currently used treatment/ration forms, intervention categories, Iron-field meaning,
+commodity types, quantity units, multi-item issue workflow, recipient acknowledgement, operational
+verification needs, and role assignments with programme stakeholders. The [CMAM Training Module 6
+handouts](https://sites.pitt.edu/~super1/Pirzado/CMAM%20Training%20Module%206-handouts%20.pdf)
+provide source-form evidence, not approved current Nigerian clinical policy. See
+[STAGE10_VERIFICATION.md](STAGE10_VERIFICATION.md) for migration, test, runtime and acceptance
+evidence.
+
+## Stage 11 - SFP exit recording and enrollment closure
+
+Stage 11 adds one source-form exit record to each existing `SfpAdmission`. It maps Handout 6.7's
+Discharge section: Date, Weight, Height, WFH, MUAC (mm), Length of Stay (days), and Status. Exit
+weight is kg, height is cm, WFH uses the existing WHO z-score or NCHS percent-of-median value and
+reference standard, and MUAC is mm. All measurements and length of stay are optional; LOS is an
+integer entered from the form and is never calculated. Discharge measurements remain separate from
+admission baselines and follow-up visits.
+
+The provisional system-controlled `sfp_exit_category` reference set contains `cured`, `died`,
+`defaulted`, `non_recovered`, and `referral`, with labels Cured, Died, Defaulted, Non-recovered, and
+Referral. These are recording choices transcribed from the source form, not independently validated
+clinical rules or discharge eligibility criteria. Current Nigerian programme use and any additional
+categories require programme validation.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions/{admission_id}/exit` | `sfp.exits.create` |
+| GET | `/api/v1/sfp/admissions/{admission_id}/exit` | `sfp.exits.read` |
+| GET | `/api/v1/sfp/exits/{exit_id}` | `sfp.exits.read` |
+| PATCH | `/api/v1/sfp/exits/{exit_id}` | `sfp.exits.read` and `sfp.exits.correct` |
+
+The service derives Patient, Episode, enrollment, location, and actor from the authenticated
+admission context. It checks Patient visibility and location scope. Creating an exit, ending only
+the linked supplementary-feeding `ComponentEnrollment` through `CmamService`, and recording audit
+events share the caller-owned transaction. The generic CMAM Episode and sibling enrollments remain
+open. The source-form `exit_date` is the effective date stored in `ComponentEnrollment.ended_on`;
+both are date values, while `created_at` and audit timestamps represent system-recorded time.
+Correcting an exit date synchronizes the linked enrollment through the shared lifecycle service;
+corrections never reopen an enrollment. An already-ended enrollment without an exit record returns
+a conflict for reconciliation. The unique `sfp_admission_id` constraint is the final guard against
+concurrent duplicates: only one request succeeds and the other receives HTTP 409. Retrying a POST
+that already succeeded also returns 409 because the admission has an exit; no general offline or
+retry-safe idempotency is claimed. After exit, new follow-up visits, interventions and ration
+issues for that admission return 409, while authorized reads and corrections of history remain
+available. A readmission uses the existing admission workflow and creates a new `SfpAdmission`.
+
+Audit events are `SFP.EXIT_RECORDED` and `SFP.EXIT_CORRECTED`, alongside the existing generic
+component-end lifecycle event. SFP exit metadata contains identifiers, location, exit date and
+corrected field names. It excludes status/category values, measurements, WFH standard, LOS, and
+before/after values. A stale `expected_updated_at` returns HTTP 409. No DELETE, reversal, referral
+transfer, OTP/inpatient enrollment, treatment decision, or clinical discharge classification is
+provided.
+
+Programme validation remains required for: the five categories against the current Nigerian SFP
+treatment card; additional statuses; mandatory measurements; manual versus calculated LOS and its
+day-count convention if calculated; discharge eligibility and recovery criteria; defaulting and
+non-recovery definitions; referral destination and receiving-facility records; caregiver or staff
+verification; the facility role matrix; whether the generic Episode should remain open after SFP
+exit; and any administrative reversal process. These pending decisions do not block recording the
+source-form fields. The [CMAM Training Module 6 handouts](https://sites.pitt.edu/~super1/Pirzado/CMAM%20Training%20Module%206-handouts%20.pdf)
+are a field-mapping source, not approved current Nigerian policy. See
+[STAGE11_VERIFICATION.md](STAGE11_VERIFICATION.md) for migration, test, runtime, and acceptance
+evidence.

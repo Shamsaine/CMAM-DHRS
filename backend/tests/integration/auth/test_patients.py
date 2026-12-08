@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
-from test_locations import grant, role
+from test_locations import grant, login, role
 from test_locations import world as world
 
 from cmam_dhrs.modules.access.models import Permission, RolePermission
@@ -98,11 +98,11 @@ async def test_patient_seed_and_system_reference_protection(world):
         assert denied.status_code == 409
     async with w.env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 21
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 33
         )
-        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 21
-        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 2
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 6
+        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 33
+        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 4
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 16
 
 
 async def test_patient_registration_unicode_provenance_caregiver_and_safe_audit(world):
@@ -254,6 +254,7 @@ async def test_read_only_and_immediate_revocation(world):
         json={"reason": "End scope"},
     )
     assert response.status_code == 200
+    w.worker_headers = await login(w.env, w.worker.email)
     await req(w, "GET", "/" + p["id"], 403, w.worker_headers)
 
 
@@ -795,10 +796,10 @@ async def test_stage6_migration_roundtrip_preserves_prior_data_and_audits(world)
         assert {row.id for row in await db.scalars(select(AuditEvent))} == audit_ids
     await w.env.migrate()
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 21
-        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 21
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 33
+        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 33
         assert await db.scalar(select(func.count()).select_from(Patient)) == 0
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 6
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 16
         assert {row.id for row in await db.scalars(select(AuditEvent))} == audit_ids
     async with w.env.database.engine.begin() as connection:
 

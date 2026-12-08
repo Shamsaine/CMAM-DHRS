@@ -128,6 +128,10 @@ class SfpAdmissionService:
             )
         )
 
+    def record_query(self):
+        """Build the loaded SFP admission query for related admission-scoped workflows."""
+        return self._record_query()
+
     def _summary(self, row, duplicate_warning=False):
         admission, enrollment, episode, patient, component, location = row
         category = admission.entry_category
@@ -161,6 +165,10 @@ class SfpAdmissionService:
         )
 
     def _detail(self, row, duplicate_warning=False):
+        return self.to_detail(row, duplicate_warning)
+
+    def to_detail(self, row, duplicate_warning=False):
+        """Serialize an already scoped and loaded admission row for related SFP workflows."""
         admission = row[0]
         return SfpAdmissionDetail(
             **self._summary(row, duplicate_warning).model_dump(),

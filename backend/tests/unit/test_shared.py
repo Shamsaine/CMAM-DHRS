@@ -38,4 +38,8 @@ def test_utc_and_no_premature_schema():
         "cmam_episodes",
         "component_enrollments",
         "sfp_admissions",
+        "sfp_follow_up_visits",
+        "sfp_intervention_records",
+        "sfp_ration_issues",
+        "sfp_exit_records",
     }
