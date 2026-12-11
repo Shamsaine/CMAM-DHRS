@@ -17,4 +17,31 @@ def test_pagination_bounds():
 
 def test_utc_and_no_premature_schema():
     assert utc_now().utcoffset() == timedelta(0)
-    assert not target_metadata.tables
+    assert set(target_metadata.tables) == {
+        "user_accounts",
+        "auth_sessions",
+        "auth_one_time_tokens",
+        "staff_profiles",
+        "permissions",
+        "roles",
+        "role_permissions",
+        "global_role_assignments",
+        "locations",
+        "location_role_assignments",
+        "audit_events",
+        "reference_sets",
+        "reference_values",
+        "patients",
+        "caregivers",
+        "patient_caregivers",
+        "programme_components",
+        "cmam_episodes",
+        "component_enrollments",
+        "sfp_admissions",
+        "sfp_follow_up_visits",
+        "sfp_intervention_records",
+        "sfp_ration_issues",
+        "sfp_exit_records",
+        "otp_admissions",
+        "otp_follow_up_visits",
+    }

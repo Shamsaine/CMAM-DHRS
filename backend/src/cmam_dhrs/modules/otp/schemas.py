@@ -1,0 +1,202 @@
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+from cmam_dhrs.modules.cmam.schemas import LocationView
+from cmam_dhrs.modules.patients.schemas import PatientSummary
+from cmam_dhrs.shared.pagination import Page
+
+
+def _text(max_length):
+    return Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)
+    ]
+
+
+ReferenceCode = _text(100)
+RegistrationNumber = _text(100)
+PersonName = _text(200)
+AdditionalInformation = _text(2000)
+WfhAsRecorded = _text(50)
+CriterionOther = _text(200)
+AgeMonths = Annotated[int, Field(ge=0, strict=True)]
+Hours = Annotated[Decimal, Field(ge=0, max_digits=5, decimal_places=2)]
+MuacCm = Annotated[Decimal, Field(ge=0, max_digits=5, decimal_places=2)]
+WeightKg = Annotated[Decimal, Field(ge=0, max_digits=7, decimal_places=3)]
+HeightLengthCm = Annotated[Decimal, Field(ge=0, max_digits=7, decimal_places=2)]
+DECIMAL_FIELDS = ("distance_to_home_hours", "muac_cm", "weight_kg", "height_length_cm")
+REFERENCE_FIELDS = (
+    "referral_source_code",
+    "admission_type_code",
+    "admission_route_code",
+    "bilateral_pitting_oedema_code",
+)
+CRITERION_FLAGS = (
+    "admission_criterion_oedema",
+    "admission_criterion_muac",
+    "admission_criterion_wfh",
+)
+
+
+class StrictOtpInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def reject_control_characters(cls, value):
+        # Free-text additional information may contain line breaks; nothing else is allowed.
+        if isinstance(value, str) and any(
+            (ord(char) < 32 and char not in "\n\r\t") or ord(char) == 127 for char in value
+        ):
+            raise ValueError("Control characters are not supported")
+        return value
+
+    @field_validator(*DECIMAL_FIELDS, mode="before", check_fields=False)
+    @classmethod
+    def reject_nonfinite_decimal(cls, value):
+        if value is None:
+            return value
+        try:
+            numeric = value if isinstance(value, Decimal) else Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return value
+        if not numeric.is_finite():
+            raise ValueError("Measurement must be a finite number")
+        return value
+
+
+class OtpAdmissionFields(StrictOtpInput):
+    otp_registration_number: RegistrationNumber | None = None
+    age_months: AgeMonths | None = None
+    distance_to_home_hours: Hours | None = None
+    referral_source_code: ReferenceCode | None = None
+    referrer_name: PersonName | None = None
+    admission_type_code: ReferenceCode | None = None
+    admission_route_code: ReferenceCode | None = None
+    readmission_relapse: bool | None = None
+    additional_information: AdditionalInformation | None = None
+    bilateral_pitting_oedema_code: ReferenceCode | None = None
+    muac_cm: MuacCm | None = None
+    weight_kg: WeightKg | None = None
+    height_length_cm: HeightLengthCm | None = None
+    wfh_as_recorded: WfhAsRecorded | None = None
+    admission_criterion_oedema: bool = False
+    admission_criterion_muac: bool = False
+    admission_criterion_wfh: bool = False
+    admission_criterion_other: CriterionOther | None = None
+
+
+class OtpAdmissionCreate(OtpAdmissionFields):
+    patient_id: UUID
+    service_location_id: UUID
+    admission_date: date
+
+
+class OtpAdmissionCorrection(OtpAdmissionFields):
+    expected_updated_at: datetime
+    admission_criterion_oedema: bool | None = None
+    admission_criterion_muac: bool | None = None
+    admission_criterion_wfh: bool | None = None
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def expected_version_is_timezone_aware(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("expected_updated_at must include a timezone")
+        return value
+
+    @model_validator(mode="after")
+    def correction_is_bounded(self):
+        if not self.model_fields_set - {"expected_updated_at"}:
+            raise ValueError("At least one admission field must be corrected")
+        for field in CRITERION_FLAGS:
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class OtpAdmissionFilters(BaseModel):
+    patient_id: UUID | None = None
+    component_enrollment_id: UUID | None = None
+    otp_registration_number: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    admission_type_code: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    service_location_id: UUID | None = None
+    admission_date_from: date | None = None
+    admission_date_to: date | None = None
+
+    @model_validator(mode="after")
+    def date_range_ordered(self):
+        if (
+            self.admission_date_from is not None
+            and self.admission_date_to is not None
+            and self.admission_date_to < self.admission_date_from
+        ):
+            raise ValueError("admission_date_to must not precede admission_date_from")
+        return self
+
+
+class ReferenceChoice(BaseModel):
+    code: str
+    label: str
+
+
+class OtpEpisodeView(BaseModel):
+    id: UUID
+    opened_on: date
+    closed_on: date | None
+    status: Literal["open", "closed"]
+
+
+class OtpEnrollmentView(BaseModel):
+    id: UUID
+    component_code: str
+    component_name: str
+    service_location: LocationView
+    enrolled_on: date
+    ended_on: date | None
+    status: Literal["active", "ended"]
+
+
+class OtpAdmissionSummary(BaseModel):
+    id: UUID
+    otp_registration_number: str | None
+    admission_date: date
+    admission_type: ReferenceChoice | None
+    admission_route: ReferenceChoice | None
+    patient: PatientSummary
+    episode: OtpEpisodeView
+    component_enrollment: OtpEnrollmentView
+    created_at: datetime
+    updated_at: datetime
+
+
+class OtpAdmissionDetail(OtpAdmissionSummary):
+    age_months: int | None
+    distance_to_home_hours: Decimal | None
+    referral_source: ReferenceChoice | None
+    referrer_name: str | None
+    readmission_relapse: bool | None
+    additional_information: str | None
+    bilateral_pitting_oedema: ReferenceChoice | None
+    muac_cm: Decimal | None
+    weight_kg: Decimal | None
+    height_length_cm: Decimal | None
+    wfh_as_recorded: str | None
+    admission_criterion_oedema: bool
+    admission_criterion_muac: bool
+    admission_criterion_wfh: bool
+    admission_criterion_other: str | None
+
+
+class OtpAdmissionPage(Page[OtpAdmissionSummary]):
+    pass

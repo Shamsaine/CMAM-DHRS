@@ -1,8 +1,8 @@
-# CMAM-DHRS backend - Stage 1
+# CMAM-DHRS backend - Shared CMAM Patient Identity
 
 The shared FastAPI backend for the public React app, field PWA and administration app.
-This stage provides infrastructure only: no clinical rules, business entities, authentication,
-permissions, inventory or synchronization. Authoritative Nigerian CMAM/IMAM documents must
+Stage 6 adds shared CMAM patient identity, caregivers, scoped search and duplicate review to
+the verified authentication, staff, RBAC, location, audit and reference-data foundation. Clinical rules, inventory and synchronization remain outside the implemented scope. Authoritative Nigerian CMAM/IMAM documents must
 be reviewed before the clinical/database model is designed.
 
 ## Prerequisites
@@ -42,6 +42,9 @@ The development API mounts `src/` read-only and enables reload. Dependency chang
 another build. The Dockerfile itself runs as a non-root user without reload or development
 tools, and installs from `uv.lock` with `--frozen`. PostgreSQL uses a named development volume;
 Redis stores transient state only and is not configured for durable persistence.
+Dependency downloads during the image build allow 120 seconds per HTTP request; override with
+`docker compose build --build-arg UV_HTTP_TIMEOUT=180 api` on a slow connection. This build-only
+setting does not change application infrastructure timeouts or dependency versions.
 
 ```powershell
 docker compose ps
@@ -91,8 +94,8 @@ Liveness stays up if infrastructure fails after startup; readiness reflects the 
 
 Swagger: http://localhost:8001/docs; ReDoc: http://localhost:8001/redoc;
 OpenAPI: http://localhost:8001/openapi.json. All three are disabled in staging/production.
-There are deliberately no domain/input endpoints yet. Validation is exercised by test-only
-routes that are never registered in the shipped application.
+Authentication endpoints are listed below. Test-only probe endpoints are never registered in
+the shipped application.
 
 Errors use `{ "error": { "code": "NOT_FOUND", "message": "Not Found", "details": {},
 "request_id": "..." } }`. Validation details contain field locations and error types only,
@@ -103,8 +106,8 @@ Traceback responses remain disabled even if DEBUG is enabled.
 Every HTTP response, including errors and CORS preflights, gets X-Request-ID. Only canonical
 36-character UUIDv4 incoming values are accepted; others are replaced. The outer ASGI wrappers
 cover Starlette's server-error handler, so CORS and correlation also work on 500 responses.
-CORS allows only explicit configured origins and exposes X-Request-ID; cookie credentials
-are disabled pending future authentication design.
+CORS allows credentialed requests only from explicit configured origins and exposes X-Request-ID.
+Auth POSTs require X-CSRF-Guard: 1 and reject an untrusted Origin. All auth responses are no-store.
 
 ## Settings
 
@@ -130,7 +133,8 @@ in tests; the factory accepts an explicit Settings instance.
 
 Staging/production reject debug mode, missing/default database passwords, weak/example secret
 keys, optional Redis, and HTTP CORS origins. TLS/network controls and managed Redis credentials
-must be configured for the deployment environment. No authentication is implemented yet.
+must be configured for the deployment environment. Secure refresh cookies are mandatory in
+staging/production; the development example explicitly disables Secure for localhost HTTP.
 Generate a deployment key locally with:
 
 ```powershell
@@ -153,16 +157,17 @@ uv run --frozen pytest -q
 uv run --frozen ruff format .
 ```
 
-The default suite uses explicit test settings and mocked infrastructure, exercises real app
-lifespans and needs no services. The integration test skips unless both test URLs are set.
-It requires a database name ending in `_test`, runs connectivity probes and a connection-local
-temporary-table rollback check, and never drops a schema or calls metadata.create_all().
+The default suite uses explicit test settings, exercises app lifespans, and needs no services.
+Integration tests skip unless both test URLs are set and require a database name ending in `_test`.
+Stage 1 retains its connectivity/temporary-table rollback check. Each Stage 2/3 integration test migrates a
+randomly named auth_test_* schema and drops only that owned schema afterward. Redis keys use
+a unique per-test prefix. Tests never reset the public schema or call metadata.create_all().
 Start dedicated ephemeral services on ports 55433 and 6380:
 
 ```powershell
 docker compose -f compose.test.yaml up -d --wait
-$env:TEST_DATABASE_URL = "postgresql+asyncpg://cmam_test:test_only_password@localhost:55433/cmam_dhrs_test"
-$env:TEST_REDIS_URL = "redis://localhost:6380/0"
+$env:TEST_DATABASE_URL = "postgresql+asyncpg://cmam_test:test_only_password@127.0.0.1:55433/cmam_dhrs_test"
+$env:TEST_REDIS_URL = "redis://127.0.0.1:6380/0"
 uv run --frozen pytest -q
 Remove-Item Env:TEST_DATABASE_URL, Env:TEST_REDIS_URL
 docker compose -f compose.test.yaml down
@@ -182,10 +187,11 @@ uv run --frozen alembic check
 ```
 
 Use `docker compose exec api alembic ...` for equivalent container commands. Revision generation
-is intended on the host so generated files persist in the repository. Stage 1 has no business
-migrations or tables. At base, current has no revision and downgrade -1 is inapplicable until a
-migration exists. Alembic's bookkeeping table may be created by online commands. Autogeneration
-uses db/metadata.py; import future module ORM models there. Always review generated migrations.
+is intended on the host so generated files persist in the repository. Revision 1555d647dee8 creates
+the three authentication tables. Downgrading it drops those tables and their account/session data:
+exercise downgrade/upgrade only on an isolated test database unless data removal is intended.
+Stage 1 had no shipped revisions; its verification document is retained as historical evidence.
+Autogeneration uses db/metadata.py, which imports auth, staff, access, locations, audit, reference-data and patient models. Review generated migrations.
 UUID and UTC timestamp mixins are opt-in. updated_at is a SQLAlchemy update default, not a database
 trigger; future direct SQL updates must set it explicitly. Constraint names are deterministic.
 
@@ -196,8 +202,11 @@ backend/
   pyproject.toml, uv.lock, .python-version
   Dockerfile, compose.yaml, compose.test.yaml
   .env.example, alembic.ini
-  alembic/                 async migration environment; versions initially empty
+  alembic/                 async environment and reviewed Stage 2-6 migrations
   scripts/check_database.py
+  scripts/create_bootstrap_account.py
+  scripts/bootstrap_system_admin.py
+  scripts/issue_activation_token.py
   src/cmam_dhrs/
     main.py                application factory
     api/                   root and v1 router composition, health, dependencies
@@ -205,12 +214,19 @@ backend/
     db/                    engine/session factory, declarative base, mixins, metadata
     shared/                pagination, UTC helper, error contracts
     workers/queue.py       central Redis client policy; no jobs/queue protocol yet
+    modules/auth/          accounts, sessions, activation, passwords, JWTs, throttling and HTTP
+    modules/staff/         programme profiles and account administration
+    modules/access/        permission engine, roles and global/location assignment history
+    modules/locations/     hierarchy, traversal, lifecycle and scoped access
+    modules/audit/         internal append-only writer and scoped read APIs
+    modules/reference_data/ generic stable-code sets and values
+    modules/patients/       common CMAM identity, caregivers, scoped search and duplicate review
   tests/{unit,api,integration}/
 ```
 
 Empty pre-existing app/ and migrations/ scaffold directories contain no implementation and are
-unused. Future modules/ and integrations/ packages should be added when first used, rather than
-creating empty domain skeletons now. Domain capabilities belong in feature-oriented modules
+unused. Authentication now lives in modules/auth; integrations/ and further domain packages
+remain deferred until needed. Domain capabilities belong in feature-oriented modules
 (e.g. modules/patients), not giant global models/routers/schemas/crud directories.
 
 - Routers handle HTTP; services own business workflows and important transaction boundaries.
@@ -235,5 +251,1449 @@ creating empty domain skeletons now. Domain capabilities belong in feature-orien
   set `$env:DEBUG="false"` if another tool has set it to a non-boolean value. Copy the
   example only on initial setup; never overwrite configured credentials to troubleshoot.
 - Import errors: run `uv sync --frozen` in backend/ and invoke tools with `uv run --frozen`.
-- An empty Alembic current output is expected before the first domain migration.
+- An empty Alembic current output means migrations have not been applied; run upgrade head.
 - A readiness 503 deliberately omits connection details; inspect infrastructure directly.
+
+## Authentication architecture and lifecycle
+
+Authentication is contained in `src/cmam_dhrs/modules/auth`. Routers handle HTTP and cookies;
+services own explicit transactions; repositories execute queries without commits. Identity remains
+separate from StaffProfile and database-backed authorization. There is no anonymous registration,
+is_admin flag, public token-issuance route, MFA, or email delivery.
+
+Accounts move from pending_activation to active through activation, or can be disabled through
+authorized staff administration. Every protected request validates both the JWT and current
+PostgreSQL account/session state. Disabling an account or revoking a session therefore rejects
+subsequent requests even if the JWT has not expired. Auth mutation services recheck state under
+locks. PostgreSQL remains authoritative; Redis never caches authentication decisions.
+
+| Table | Contents and constraints |
+| --- | --- |
+| user_accounts | UUID; normalized lowercase email with unique index and normalization CHECK; nullable Argon2 hash while pending; explicit status CHECK; activation/login/password-change and UTC creation/update timestamps |
+| auth_sessions | UUID; RESTRICT user FK; SHA-256 refresh-secret hash; creation/use/absolute expiry; revocation timestamp/reason consistency CHECK; indexes on user/revocation and expiry |
+| auth_one_time_tokens | UUID; RESTRICT user FK; purpose CHECK; secret hash; creation/expiry/consumed timestamps; indexes on user and expiry |
+
+Identifiers are primary-key indexed, so opaque-token lookup does not need a separate hash index.
+Deleting an account with session/token history fails rather than silently cascading security data.
+
+Passwords use pwdlib's recommended Argon2id hasher. Work runs in a bounded thread pool rather than
+blocking the event loop. Successful login can rehash outdated parameters. Unknown and pending
+accounts still verify against a pre-generated dummy hash. Login returns the same 401 code/message
+for unknown email, wrong password, pending and disabled accounts; this reduces obvious timing and
+account-enumeration differences, without promising constant-time login.
+See the [pwdlib API](https://frankie567.github.io/pwdlib/reference/pwdlib/).
+
+New passwords require 15-128 printable Unicode characters. Meaningful spaces are preserved; there
+are no upper/lowercase/digit/symbol rules, truncation, periodic expiry or security questions. A small
+local denylist and injectable common-password check are provided. This is not comprehensive
+breached-password screening; a larger local screening source can be added later.
+
+Access JWTs use HS256 with SECRET_KEY, default to 15 minutes, and include only sub, sid, jti, type,
+iat, nbf, exp, iss and aud. Algorithms are explicitly pinned; all claims, signature, type, times,
+issuer and audience are validated. Every issuance generates a UUID jti. HS256 is the only configured
+algorithm in this stage; asymmetric key rotation is a future deployment decision.
+See [PyJWT validation](https://pyjwt.readthedocs.io/en/latest/usage.html).
+
+Refresh tokens use `<session_uuid>.<256-bit-random-secret>`. PostgreSQL stores only the secret's
+SHA-256 hash. Refresh locks the account and session, compares the hash in constant time, and rotates
+it atomically. Session expiry is absolute (14 days by default), not extended by rotation. A wrong or
+old well-formed secret for a live session commits revocation before returning 401. Concurrent
+refreshes with one token produce at most one success and then revoke that session on replay.
+Clients must coordinate refresh across requests/tabs and must not retry an old refresh token.
+
+The refresh cookie is HttpOnly, host-only (no Domain), SameSite Strict by default, scoped to
+`/api/v1/auth` (or the configured prefix), with Expires and Max-Age. Secure defaults to true in code
+and is required in staging/production. `.env.example` explicitly sets false for localhost HTTP.
+Use the same site for frontend and API (for example HTTPS subdomains of the same domain);
+for localhost, use the same hostname consistently. Both logout operations and password change
+clear the cookie; failed refresh also clears it.
+Access tokens are returned in JSON for later frontend memory storage. Do not store long-lived
+credentials in localStorage. Use HTTPS in deployment; do not publish the localhost Compose setup.
+
+Cookie writes/refresh are protected by the `X-CSRF-Guard: 1` custom header and Origin validation.
+The header is not a secret: its purpose is to require browser CORS preflight. A supplied Origin
+must match an explicit configured frontend origin or the API's own origin. CLI clients may omit
+Origin but must supply the header. SameSite is additional protection. Untrusted origins receive
+no credentialed CORS access. Swagger displays the header parameter; supply `1` on auth POSTs.
+This follows the custom-header API approach described by [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+Redis implements atomic sliding-window limits on normalized account and client IP, defaulting to
+5 and 30 attempts per 300 seconds. Both successful and failed attempts count; the window expires
+without permanent lockout. Redis keys contain HMAC digests, never raw email/IP. 429 includes
+Retry-After. Redis failure makes login return 503, even when the Stage 1 optional-Redis policy is
+selected. Health endpoints remain available. Forwarded-IP headers are not read by application code;
+configure Uvicorn's trusted proxy peers explicitly at deployment, never trust arbitrary forwarded
+headers. Behind a shared proxy, an incorrect trust setup can throttle all clients as one source.
+
+Safe security logs use AUTH_LOGIN_SUCCEEDED, AUTH_LOGIN_FAILED, AUTH_RATE_LIMITED,
+AUTH_SESSION_REFRESHED, AUTH_SESSION_REVOKED, AUTH_LOGOUT_ALL, AUTH_PASSWORD_CHANGED and
+AUTH_ACCOUNT_ACTIVATED, correlated with request IDs. No password, hash, token, raw email or IP is
+logged. Authentication errors reuse the Stage 1 envelope; 401 adds WWW-Authenticate: Bearer.
+
+## Authentication endpoints
+
+All paths below are relative to `/api/v1/auth`. Every POST requires `X-CSRF-Guard: 1`.
+
+| Method/path | Authentication | Behavior |
+| --- | --- | --- |
+| POST /login | Email/password JSON | 200 access token + safe user; sets refresh cookie |
+| POST /refresh | Refresh cookie | 200 new access token; rotates refresh cookie |
+| GET /me | Bearer JWT | 200 safe account identity, status and timestamps |
+| POST /logout | Bearer JWT | 204 revoke current session and clear cookie |
+| POST /logout-all | Bearer JWT | 204 revoke all account sessions and clear cookie |
+| POST /change-password | Bearer JWT + current/new password JSON | 204 change password, revoke all sessions; log in again |
+| POST /activate | Single-use token/password JSON | 204 activate pending account; then log in |
+
+Logout requires a valid bearer token; refresh first if the access token expired. Repeating logout
+with an already revoked session returns 401. Password change verifies the current password,
+rejects an identical new password, and commits the password update and all-session revocation
+together. Protected endpoints use a real HTTP Bearer OpenAPI scheme, not a fake OAuth2 flow.
+
+## Bootstrap account
+
+Apply migrations, then run interactively from backend/:
+
+```powershell
+uv run --frozen python scripts/create_bootstrap_account.py --email operator@example.com
+# Or, in an interactive Docker terminal:
+docker compose exec api python scripts/create_bootstrap_account.py --email operator@example.com
+```
+
+The script prompts for and confirms a password without echoing it, rejects weak passwords, and
+refuses the operation if any account already exists (including a duplicate email). A database
+advisory lock and account-table lock serialize bootstrap attempts. This creates only an active
+authentication identity, with no roles or staff data. It requires local database access and is not
+an HTTP signup route. It refuses getpass's echoing fallback in noninteractive terminals.
+
+## Login, inspect, refresh and logout examples
+
+The following PowerShell examples prompt for a password and keep tokens/cookies in process memory.
+Use the email you bootstrapped; do not paste real credentials into scripts or shell history.
+
+```powershell
+$api = "http://localhost:8001/api/v1/auth"
+$email = "operator@example.com"
+$securePassword = Read-Host "Password" -AsSecureString
+$body = @{
+    email = $email
+    password = [System.Net.NetworkCredential]::new("", $securePassword).Password
+} | ConvertTo-Json
+$guard = @{ "X-CSRF-Guard" = "1" }
+$login = Invoke-RestMethod -Method Post -Uri "$api/login" -ContentType "application/json" -Body $body -Headers $guard -SessionVariable cookies
+Remove-Variable body, securePassword
+$headers = @{ Authorization = "Bearer $($login.access_token)"; "X-CSRF-Guard" = "1" }
+Invoke-RestMethod -Uri "$api/me" -Headers $headers
+
+$login = Invoke-RestMethod -Method Post -Uri "$api/refresh" -Headers $guard -WebSession $cookies
+$headers.Authorization = "Bearer $($login.access_token)"
+Invoke-RestMethod -Method Post -Uri "$api/logout" -Headers $headers -WebSession $cookies
+# To revoke every session instead, use /logout-all while authenticated.
+```
+
+For password change, run this while authenticated (before logout):
+
+```powershell
+$current = Read-Host "Current password" -AsSecureString
+$new = Read-Host "New password (15-128 characters)" -AsSecureString
+$body = @{
+    current_password = [System.Net.NetworkCredential]::new("", $current).Password
+    new_password = [System.Net.NetworkCredential]::new("", $new).Password
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$api/change-password" -ContentType "application/json" -Body $body -Headers $headers -WebSession $cookies
+Remove-Variable body, current, new
+```
+
+A 204 clears the current cookie and revokes all sessions; log in again with the new password.
+Do not print the request body or tokens.
+
+## Activation and future reset workflow
+
+Only internal code can call `AuthService.create_pending_account(email)` or
+`AuthService.issue_activation(user_id)`. Both return a secret for secure out-of-band delivery by
+future authorized onboarding; no public issuance endpoint exists. Reissuing invalidates earlier
+unconsumed tokens. POST `{ "token": "<activation-token>", "password": "<chosen-password>" }` to
+`/api/v1/auth/activate` with the CSRF guard. Password setup, account activation, timestamps and token
+consumption commit together. Expired, used, invalid, disabled-account and replayed tokens fail.
+There is no automatic login on activation. The token model has a purpose discriminator; only
+account_activation is supported now. Public password-reset and email delivery are intentionally
+left for the onboarding/notification stage; adding password_reset requires an explicit migration
+and dedicated consumption policy, not treating activation tokens as interchangeable reset tokens.
+
+## Authentication settings
+
+| Variable | Default / policy |
+| --- | --- |
+| JWT_ALGORITHM | HS256 only |
+| JWT_ACCESS_TOKEN_TTL_MINUTES | 15; allowed 1-60 |
+| JWT_ISSUER | cmam-dhrs |
+| JWT_AUDIENCE | cmam-dhrs-apps |
+| REFRESH_TOKEN_TTL_DAYS | 14; allowed 1-90 |
+| ACTIVATION_TOKEN_TTL_HOURS | 24; allowed 1-72 |
+| AUTH_COOKIE_NAME | cmam_refresh |
+| AUTH_COOKIE_SECURE | true in code; localhost example false; mandatory true in staging/production |
+| AUTH_COOKIE_SAMESITE | strict; lax supported; none rejected |
+| AUTH_LOGIN_ACCOUNT_LIMIT | 5 |
+| AUTH_LOGIN_IP_LIMIT | 30 |
+| AUTH_LOGIN_WINDOW_SECONDS | 300 |
+| AUTH_RATE_LIMIT_PREFIX | cmam:auth:login; tests use isolated prefixes |
+
+SECRET_KEY is reused as JWT signing material and HMAC key for rate-limit identifiers. Production
+rejects the development example and weak/default keys. Changing it invalidates existing access
+JWTs and resets the effective throttle namespace; refresh sessions remain revocable in PostgreSQL.
+Changing the cookie name/path requires clearing old cookies in clients. Existing local .env files
+need AUTH_COOKIE_SECURE=false for HTTP development. Development ports remain unchanged.
+
+## Stage 3 staff and RBAC architecture
+
+`UserAccount` remains the authentication identity: email, password, status and sessions.
+`StaffProfile` holds names, optional phone, staff identifier and job title. A unique account FK
+allows zero or one profile per account. Staff identifier uniqueness applies when non-null; its
+comparison is case-sensitive. Names allow Unicode, spaces, apostrophes and hyphens. Phone values
+are trimmed printable strings; no country-specific numbering rules are assumed. Profile PATCH
+rejects email, account status, password and role fields, including unknown fields.
+
+`modules/access` implements roles, permissions and global assignment history. Effective access is
+an active account + unrevoked global assignment + active global role + role-permission membership.
+The reusable `require_permission(code)` dependency denies unknown codes and checks PostgreSQL.
+Authentication failures return 401; authenticated permission failures return 403 with
+`AUTHZ_PERMISSION_DENIED`. JWTs contain no roles or permissions. There is no Redis authorization
+cache. Permission changes affect subsequent requests using the same access JWT.
+
+Permission codes are stable application-defined namespaced strings. The required seed contains:
+
+```text
+staff.read
+staff.create
+staff.update
+staff.deactivate
+access.permissions.read
+access.roles.read
+access.roles.manage
+access.assignments.read
+access.assignments.manage
+```
+
+The only seeded role is `system_administrator` (System Administrator): global, active, system,
+with all 18 permissions after Stage 6 (nine in Stage 3, four in Stage 4, two in Stage 5,
+and three in Stage 6). It receives authority through the ordinary permission engine.
+System roles and their permission sets are immutable through the API. Custom roles can be created,
+renamed and deactivated; their codes are immutable. Permission replacement validates every code
+before changing membership and commits atomically. No permission-write or role-delete API exists.
+Treat `access.roles.manage` and `access.assignments.manage` as powerful administrative privileges.
+
+Stage 3 introduced global assignments. Stage 4 adds separate location assignments with real
+location foreign keys; global and location roles cannot be assigned through the other scope API.
+
+### Database and concurrency rules
+
+Revision `3b7c91d04e62` extends `1555d647dee8`. Its frozen seed snapshot uses deterministic IDs and
+conflict-safe inserts; application startup never mutates access data. It adds these tables:
+
+| Table | Important constraints and indexes |
+| --- | --- |
+| staff_profiles | UUID PK; RESTRICT account FK; unique account and nullable staff identifier; nonblank first/last name checks |
+| permissions | UUID PK; unique stable code; name/description/system flag and timestamps |
+| roles | UUID PK; unique code and (id, scope_mode); scope CHECK; built-in administrator must remain system, global and active |
+| role_permissions | Composite (role_id, permission_id) PK; RESTRICT FKs; permission index; created_at |
+| global_role_assignments | UUID PK; RESTRICT account/actor FKs; assignment/revocation timestamps and actor IDs; revocation consistency CHECK; unique active (account, role) partial index; user-history and role/revocation indexes |
+
+Assignments include a constant `role_scope='global'` with a composite FK to `(roles.id, scope_mode)`.
+This is an integrity discriminator, not a generic scope reference: even direct database insertion
+cannot globally assign a location role. A role with any assignment history cannot change scope
+mode, including after revocation. This deliberately preserves historical meaning more strictly
+than merely preventing scope changes while assignments are active.
+
+Every staff/access mutation and system-admin bootstrap first acquires the same PostgreSQL
+transaction advisory lock, then revalidates the actor's current account, session and permissions.
+This serializes rare administrative writes. The final-admin count and removal occur in that
+transaction. Concurrent revocations, disables or mixed operations cannot each remove the last
+administrator. Lock order is administration lock, account, session, then mutation targets;
+Stage 2 retains account-before-session/token locking. Ordinary reads are not serialized.
+See PostgreSQL's [transaction advisory locks](https://www.postgresql.org/docs/17/explicit-locking.html#ADVISORY-LOCKS)
+and [partial unique indexes](https://www.postgresql.org/docs/17/indexes-partial.html).
+
+The guarantee starts when the first administrator is bootstrapped. Direct privileged database
+writes are outside application workflow guarantees. Downgrading Stage 3 drops its five tables and
+their data, while retaining Stage 2 accounts/sessions/tokens; test downgrades only in isolation.
+
+### First system administrator
+
+Apply migrations, create the initial authentication account if needed, then explicitly grant
+the first administrator role. These commands are separate by design:
+
+```powershell
+docker compose up --build -d --wait
+docker compose exec api alembic upgrade head
+# Only if the database has no authentication accounts:
+docker compose exec api python scripts/create_bootstrap_account.py --email operator@example.com
+# Use the email of an existing active account and the person's actual name:
+docker compose exec api python scripts/bootstrap_system_admin.py --email operator@example.com --first-name "Given" --last-name "Family"
+```
+
+Host equivalents use `uv run --frozen python scripts/...`. RBAC bootstrap works only when zero
+active system administrators exist, creates a profile if needed (preserving an existing one),
+and refuses inactive/missing accounts. It does not change passwords, create accounts, or duplicate
+active assignments. Concurrent bootstrap attempts have one winner. Once established, use the
+authorized assignment API for further administrators. No development account is silently seeded.
+
+### Staff and access endpoints
+
+All endpoints use Bearer authentication. These administrative routes never authenticate from
+cookies and therefore do not require `X-CSRF-Guard`; all `/auth` POSTs retain the Stage 2 header
+and Origin checks. Explicit credentialed CORS remains unchanged. All auth/staff/access responses
+are `no-store`. OpenAPI uses HTTP Bearer and documents 403; permissions are not OAuth2 scopes.
+
+| Method/path under /api/v1 | Permission / result |
+| --- | --- |
+| GET /access/me | Authenticated account; sorted effective global roles and permissions |
+| GET /access/permissions | access.permissions.read; paginated catalogue |
+| GET /access/roles | access.roles.read; paginated roles |
+| GET /access/roles/{id} | access.roles.read; role with sorted permission codes |
+| POST /access/roles | access.roles.manage; create non-system role, 201 |
+| PATCH /access/roles/{id} | access.roles.manage; metadata, scope (without history), active flag |
+| PUT /access/roles/{id}/permissions | access.roles.manage; atomic replacement |
+| GET /access/global-assignments | access.assignments.read; pagination, user_id, role_id, status=active/revoked |
+| POST /access/global-assignments | access.assignments.manage; user_id + role_code, 201 |
+| POST /access/global-assignments/{id}/revoke | access.assignments.manage; reason required; retains history |
+| GET /staff | staff.read; pagination, search (name), email, status, staff_identifier |
+| GET /staff/{id} | staff.read; safe profile and account status |
+| POST /staff | staff.create; pending account + profile, 201; no roles or activation secret |
+| PATCH /staff/{id} | staff.update; profile fields only |
+| POST /staff/{id}/disable | staff.deactivate; reason required; disable and revoke sessions/tokens |
+| POST /staff/{id}/reactivate | staff.deactivate; disabled to active if previously activated with credentials, otherwise pending |
+
+List responses use `{items, total, page, page_size}`; page starts at 1, default size 25, maximum 100.
+Staff lists join accounts in one data query plus a count, without one query per profile.
+Disabling the final active administrator fails with `ACCESS_LAST_SYSTEM_ADMIN`. Reactivation
+never restores sessions; login again, or issue a new activation token for a pending account.
+Global role assignments remain recorded while an account is disabled and take effect again on
+reactivation; revoke assignments separately if authority should also be removed permanently.
+
+### Administration examples
+
+Log in using the earlier password-prompt example, retaining `$headers` with the access token.
+The examples below do not print tokens:
+
+```powershell
+$base = "http://localhost:8001/api/v1"
+Invoke-RestMethod "$base/access/me" -Headers $headers
+Invoke-RestMethod "$base/access/permissions" -Headers $headers
+Invoke-RestMethod "$base/access/roles" -Headers $headers
+
+$staffBody = @{ email = "worker@example.com"; first_name = "Given"; last_name = "Family" } | ConvertTo-Json
+$staff = Invoke-RestMethod -Method Post "$base/staff" -Headers $headers -ContentType "application/json" -Body $staffBody
+Invoke-RestMethod "$base/staff?status=pending_activation&page=1&page_size=25" -Headers $headers
+Invoke-RestMethod -Method Patch "$base/staff/$($staff.id)" -Headers $headers -ContentType "application/json" -Body '{"job_title":"Coordinator"}'
+
+$role = Invoke-RestMethod -Method Post "$base/access/roles" -Headers $headers -ContentType "application/json" -Body '{"code":"staff_reader","name":"Staff Reader","scope_mode":"global"}'
+Invoke-RestMethod -Method Put "$base/access/roles/$($role.id)/permissions" -Headers $headers -ContentType "application/json" -Body '{"permission_codes":["staff.read"]}'
+$assignmentBody = @{ user_id = $staff.user_account_id; role_code = $role.code } | ConvertTo-Json
+$assignment = Invoke-RestMethod -Method Post "$base/access/global-assignments" -Headers $headers -ContentType "application/json" -Body $assignmentBody
+Invoke-RestMethod -Method Post "$base/access/global-assignments/$($assignment.id)/revoke" -Headers $headers -ContentType "application/json" -Body '{"reason":"Assignment no longer required"}'
+
+Invoke-RestMethod -Method Post "$base/staff/$($staff.id)/disable" -Headers $headers -ContentType "application/json" -Body '{"reason":"Account access suspended"}'
+Invoke-RestMethod -Method Post "$base/staff/$($staff.id)/reactivate" -Headers $headers
+```
+
+`staff_reader` above is an example custom role, not seeded programme policy. The assignment API
+can assign to pending accounts, but permissions only become effective after activation.
+
+### Development activation and logs
+
+Email delivery is deferred. In development/test only:
+
+```powershell
+docker compose exec api python scripts/issue_activation_token.py --email worker@example.com
+```
+
+The script prints the activation token once intentionally to the local console, outside normal
+application logs. Treat it as a credential: do not save it in shell history, documentation or source
+control. Staging/production are refused before connecting to the database. It uses Stage 2 token
+issuance, invalidating older unused tokens; only a pending account is eligible. Send it through
+`POST /api/v1/auth/activate` with a chosen password and `X-CSRF-Guard: 1`; there is no public token
+issuance endpoint and no automatic login. A disabled pending account needs reactivation and a
+fresh token.
+
+Structured events include STAFF_CREATED, STAFF_UPDATED, STAFF_ACCOUNT_DISABLED,
+STAFF_ACCOUNT_REACTIVATED, GLOBAL_ROLE_ASSIGNED, GLOBAL_ROLE_REVOKED, ROLE_CREATED,
+ROLE_UPDATED, ROLE_PERMISSIONS_CHANGED and AUTHZ_DENIED. UUID actor/target identifiers and request
+IDs are logged, never names, email, passwords, hashes, tokens or submitted reason text. Assignment
+revocation reasons are persisted on assignment history; disable reasons are validated but are not
+persisted as an audit record in this stage. These operational logs are not immutable business audit.
+
+See [STAGE3_VERIFICATION.md](STAGE3_VERIFICATION.md) for executed regression, concurrency,
+migration, CLI, HTTP and Docker evidence. See the Stage 4 section below for location hierarchy and scoped access. Clinical work remains deferred.
+
+
+## Stage 4: location hierarchy and scoped access
+
+One `locations` table represents the administrative hierarchy and facilities. A self-referencing
+parent FK makes ancestry, descendants, and authorization share one consistent structure without
+attaching access scope to account or staff-profile fields. Access assignments are authority, not
+employment postings. No staff-posting model, clinical fields, actual geography, programme roles,
+or geography importer is included.
+
+| Type | Allowed parent |
+| --- | --- |
+| state | None |
+| lga | state |
+| ward | lga |
+| community | ward |
+| facility | community, ward, or lga |
+
+Names are trimmed, nonblank Unicode (including spaces, apostrophes and hyphens), up to 150 characters.
+Codes are optional, trimmed uppercase, nonblank when supplied, and at most 100 characters. A code
+is unique within its type. Names are case-insensitively unique within `(parent, type)`, including
+root states. Inactive rows retain both uniqueness reservations. No official code is invented.
+Ordinary PATCH accepts only name/code. Both type and parent are immutable after creation, preventing
+self-parenting, cycles, and retrospective changes to historical authorization scopes. There is no
+physical-delete endpoint. Reorganisation requires a separately designed future workflow.
+
+Deactivation rejects active direct children and never cascades. Reactivation requires an active
+parent. Child creation and new assignments require active target parents/locations respectively.
+Existing assignments and their authority survive location deactivation; explicitly revoke the
+assignment to remove access. This separates geographic lifecycle from authorization lifecycle.
+
+Revision `4d82a91e7c06` extends `3b7c91d04e62`. It adds `locations` and
+`location_role_assignments`, with UUID primary keys, RESTRICT parent/account/role/location/actor
+FKs, type/root/self-parent/nonblank/code checks, case-insensitive sibling/root name indexes,
+`(type,code)` uniqueness, parent/type/active indexes, and assignment user-history, role/revoked,
+location/revoked indexes. An active `(account,role,location)` partial unique index prevents duplicate
+grants. A constant `role_scope=location` composite FK to `roles(id,scope_mode)` enforces role scope.
+Revocation records remain stored with timestamp, actor, and reason. Any assignment history in either
+table blocks role scope-mode changes. Downgrading Stage 4 removes its tables/data and four permission
+codes (including their role links), preserving Stage 1-3 accounts, staff, roles and global assignments.
+Use downgrade only in isolated tests or an explicitly planned rollback.
+
+Four new code-controlled permissions are seeded idempotently and granted to the ordinary global
+`system_administrator` role:
+
+- `locations.read`
+- `locations.manage`
+- `access.location_assignments.read`
+- `access.location_assignments.manage`
+
+`AccessService.has_permission(user_id, code, location_id=None)` remains usable outside FastAPI.
+Without a location only global roles apply. With a target, active global roles or active location
+roles at the target/any ancestor may grant the permission. The account must be active. Permissions
+flow downward only; sibling branches and ancestors are excluded. Role deactivation, permission
+replacement and assignment revocation take effect with the existing JWT. JWTs carry no authority
+claims and Redis does not cache authorization. Inactive locations do not suppress existing grants.
+`require_location_permission(code)` provides the reusable path-based FastAPI dependency.
+
+PostgreSQL recursive CTEs resolve ancestry and visible descendants. UNION deduplicates overlapping
+scopes and terminates even if externally corrupted data contains a cycle. Queries apply visibility
+before search, counting and pagination. No entire national hierarchy is loaded into Python.
+See [PostgreSQL recursive queries](https://www.postgresql.org/docs/17/queries-with.html).
+
+State creation requires global `locations.manage`; child creation requires that permission at its
+parent. Update/deactivate/reactivate require it at the target. Assignment grant and revoke require
+`access.location_assignments.manage` at the target and every permission in the delegated role at
+that same target. An effective global system administrator can administer all scopes. Location
+roles never authorize the existing unscoped staff/role-management APIs. All administrative writes
+use the existing shared transaction advisory lock and revalidate current authentication and
+permission inside the transaction, covering concurrent role/location deactivation and grants.
+
+### Stage 4 endpoints
+
+All paths below start with `/api/v1`. Bearer authentication, standard errors and `no-store` apply.
+Lists use `{items,total,page,page_size}`, default 25, maximum 100.
+
+| Method/path | Behavior |
+| --- | --- |
+| GET /locations | Scoped list; type, parent_id, is_active, search (literal name substring), pagination |
+| POST /locations | Create location; type, name, optional parent_id/code; 201 |
+| GET /locations/{location_id} | Read authorized location |
+| PATCH /locations/{location_id} | Name/code only; code may be cleared with null |
+| POST /locations/{location_id}/deactivate | Reject active children; preserve assignments |
+| POST /locations/{location_id}/reactivate | Reject inactive parent |
+| GET /locations/{location_id}/children | Direct children; type/is_active and pagination |
+| GET /locations/{location_id}/ancestors | Root-to-parent order, authorized ancestors only, paginated |
+| GET /locations/{location_id}/descendants | Descendants excluding root; type/is_active and pagination |
+| GET /access/location-assignments | Scoped history; user_id, role_id, location_id, status=active/revoked, pagination |
+| POST /access/location-assignments | user_id, role_code, location_id; 201 |
+| POST /access/location-assignments/{assignment_id}/revoke | Nonblank reason; preserves history |
+| GET /access/me | Existing global roles/permissions plus deterministic location_scopes |
+
+Ancestors outside the caller's readable scopes are omitted, so scoped breadcrumbs may be partial.
+A detail's parent UUID is structural context, not permission to read that parent. The bounded,
+root-specific descendants endpoint provides hierarchy exploration; no separate nested `/tree`
+endpoint is needed. Assignment lists use assignment-read authority, independently of location-read.
+An actor with no applicable list permission receives 403; filters within an authorized list can
+return zero without disclosing hidden counts.
+
+`/access/me` preserves `permissions` as global permissions and adds summaries like:
+
+```json
+{
+  "user_id": "<account UUID>",
+  "global_roles": [],
+  "permissions": [],
+  "location_scopes": [{
+    "assignment_id": "<assignment UUID>",
+    "location": {"id":"<state UUID>","type":"state","name":"Synthetic State A","code":null,"parent_id":null,"is_active":true},
+    "role": {"code":"example_location_reader","name":"Example Location Reader"},
+    "permissions": ["locations.read"]
+  }]
+}
+```
+
+### Synthetic development example
+
+Use only on a development database. These are examples, not seeded production locations. Obtain
+`$headers` through the earlier login example and use an existing worker's `$staff.user_account_id`.
+
+```powershell
+$base = "http://localhost:8001/api/v1"
+$state = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body '{"type":"state","name":"Synthetic State A"}'
+$lgaBody = @{ type="lga"; name="Synthetic LGA A1"; parent_id=$state.id } | ConvertTo-Json
+$lga = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $lgaBody
+$wardBody = @{ type="ward"; name="Synthetic Ward A1W1"; parent_id=$lga.id } | ConvertTo-Json
+$ward = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $wardBody
+$communityBody = @{ type="community"; name="Synthetic Community A"; parent_id=$ward.id } | ConvertTo-Json
+$community = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $communityBody
+$facilityBody = @{ type="facility"; name="Synthetic Facility A"; parent_id=$community.id } | ConvertTo-Json
+$facility = Invoke-RestMethod -Method Post "$base/locations" -Headers $headers -ContentType "application/json" -Body $facilityBody
+
+$role = Invoke-RestMethod -Method Post "$base/access/roles" -Headers $headers -ContentType "application/json" -Body '{"code":"example_location_reader","name":"Example Location Reader","scope_mode":"location"}'
+Invoke-RestMethod -Method Put "$base/access/roles/$($role.id)/permissions" -Headers $headers -ContentType "application/json" -Body '{"permission_codes":["locations.read"]}'
+$body = @{ user_id=$staff.user_account_id; role_code=$role.code; location_id=$state.id } | ConvertTo-Json
+$assignment = Invoke-RestMethod -Method Post "$base/access/location-assignments" -Headers $headers -ContentType "application/json" -Body $body
+
+# After logging in as the scoped worker, use that worker's headers:
+Invoke-RestMethod "$base/access/me" -Headers $workerHeaders
+Invoke-RestMethod "$base/locations?type=facility&is_active=true&page_size=25" -Headers $workerHeaders
+Invoke-RestMethod "$base/locations/$($facility.id)/ancestors" -Headers $workerHeaders
+# As administrator, revoke; the worker's existing JWT immediately loses this grant:
+Invoke-RestMethod -Method Post "$base/access/location-assignments/$($assignment.id)/revoke" -Headers $headers -ContentType "application/json" -Body '{"reason":"Example scope ended"}'
+```
+
+Operational events include LOCATION_CREATED, LOCATION_UPDATED, LOCATION_DEACTIVATED,
+LOCATION_REACTIVATED, LOCATION_ROLE_ASSIGNED, LOCATION_ROLE_REVOKED and LOCATION_AUTHZ_DENIED.
+Safe actor, assignment, location, target-user UUIDs and role codes provide context; names, reasons,
+credentials and tokens are excluded. These logs remain separate from a future immutable audit domain.
+See [STAGE4_VERIFICATION.md](STAGE4_VERIFICATION.md) for executed evidence and the acceptance checklist.
+Stage 5 implementation is documented below.
+
+
+## Stage 5: immutable audit trail and reference data
+
+Migration `5e93b02f8d17` follows the inspected Stage 4 head `4d82a91e7c06`.
+It adds `audit_events`, `reference_sets`, and `reference_values`, and seeds only two
+permissions: `audit.read` and `reference_data.manage`. Both are linked to the existing
+`system_administrator` role through normal RBAC. It does not seed reference values,
+clinical lists, geography, diagnoses, treatments, outcomes, or programme assumptions.
+
+### Persistent audit design
+
+An audit event has a UUID, stable event code, category, outcome, optional actor-user FK,
+optional paired resource type/UUID, optional location FK, request UUID, source, bounded
+JSON details, and a database-generated timestamp. Actor and location FKs use RESTRICT.
+Generic resource identity deliberately is not a polymorphic FK: it can identify records
+in different modules without tying the audit schema to a single resource table.
+Indexes cover chronological pagination, event/category/actor/location with time, resource
+identity, and request correlation. Categories are authentication, staff, access, location,
+reference_data and system; outcomes are success, failure and denied; sources are api,
+script, worker and system. Current integrations persist successful state changes;
+existing operational logs continue to cover authentication and authorization failures.
+
+`AuditService.record_event()` requires an existing caller transaction, validates the
+application event constant and details, adds and flushes the event, and never commits.
+The business mutation and event therefore commit or roll back together. Failure to insert
+an audit event fails the mutation. API events reuse the existing normalized request-ID
+context rather than minting a second ID. Explicit script contexts use source `script` and
+no HTTP request ID. Activation records the verified account as actor; bootstrap scripts
+have a null actor because no authenticated user initiated them.
+
+The `audit_events_immutable` statement trigger invokes `reject_audit_mutation()` before
+UPDATE, DELETE or TRUNCATE, raising SQLSTATE 55000. It blocks normal ORM and raw SQL
+mutations, including statements that match no rows. There are no HTTP audit write routes,
+update timestamps, soft-delete flags, retention deletion jobs, exports or Redis cache.
+This is database-enforced append-only behavior, not cryptographic tamper evidence: a
+privileged database owner can change DDL or disable/drop a trigger. Production deployment
+must separate schema-owner privileges from the runtime database role. PostgreSQL documents
+these statement-trigger operations in [CREATE TRIGGER](https://www.postgresql.org/docs/17/sql-createtrigger.html).
+A schema downgrade deliberately drops Stage 5 tables and their data; use it only against
+disposable test infrastructure or with a separately reviewed backup/migration plan.
+
+The sanitizer recursively normalizes metadata keys, rejecting password, token, secret,
+authorization, cookie, refresh, credential, payload, request-body and snapshot variants.
+It also rejects non-JSON values, non-finite numbers, excessive nesting and details over
+8 KiB. Errors never echo rejected values. Integrated callers build minimal metadata such
+as stable codes, target UUIDs and changed field names; they do not submit request bodies,
+password values/hashes, JWTs, activation tokens, session cookies, or whole record snapshots.
+The sanitizer is defense in depth for keys, not a detector of arbitrary secrets disguised
+as benign string values. Future event producers must use the same explicit metadata policy.
+
+Stable event constants live in `modules/audit/events.py`:
+
+| Domain | Events |
+| --- | --- |
+| Staff | `STAFF.CREATED`, `STAFF.UPDATED`, `STAFF.ACCOUNT_DISABLED`, `STAFF.ACCOUNT_REACTIVATED` |
+| Roles | `ACCESS.ROLE_CREATED`, `ACCESS.ROLE_UPDATED`, `ACCESS.ROLE_DEACTIVATED`, `ACCESS.ROLE_REACTIVATED`, `ACCESS.ROLE_PERMISSIONS_CHANGED` |
+| Assignments/bootstrap | `ACCESS.GLOBAL_ROLE_ASSIGNED`, `ACCESS.GLOBAL_ROLE_REVOKED`, `ACCESS.LOCATION_ROLE_ASSIGNED`, `ACCESS.LOCATION_ROLE_REVOKED`, `ACCESS.SYSTEM_ADMIN_BOOTSTRAPPED` |
+| Locations | `LOCATION.CREATED`, `LOCATION.UPDATED`, `LOCATION.DEACTIVATED`, `LOCATION.REACTIVATED` |
+| Authentication | `AUTH.ACCOUNT_ACTIVATED`, `AUTH.PASSWORD_CHANGED` |
+| Reference sets | `REFERENCE.SET_CREATED`, `REFERENCE.SET_UPDATED`, `REFERENCE.SET_DEACTIVATED`, `REFERENCE.SET_REACTIVATED` |
+| Reference values | `REFERENCE.VALUE_CREATED`, `REFERENCE.VALUE_UPDATED`, `REFERENCE.VALUE_DEACTIVATED`, `REFERENCE.VALUE_REACTIVATED` |
+
+Role lifecycle changes emit the update event and the applicable lifecycle event. Password
+change records only safe metadata about session revocation. Bootstrap authentication and
+administrator scripts also use the writer in their existing transactions.
+
+### Audit read access
+
+Global `audit.read` can read every event. A location-scoped grant can read only events
+whose location lies at that grant's location or below it, using the Stage 4 scope engine.
+It confers no visibility into ancestors, sibling branches, other states, or events with
+no location. Global staff/role/reference changes are not given an invented location.
+Location mutations and location assignments carry the affected location's UUID.
+
+Filtering is applied in SQL before totals and pagination. Detail access uses the same
+scope predicate: an unavailable/out-of-scope UUID returns 404, while a caller without
+any applicable audit permission receives 403. Revocation takes effect through the
+existing current-state permission engine. Lists sort by occurred_at descending and UUID
+descending, with page size 25 by default and a maximum of 100. Filters are `event_code`,
+`category`, `actor_user_id`, `resource_type`, `resource_id`, `location_id`, `request_id`,
+`source`, `outcome`, `occurred_from`, and `occurred_to`. Date bounds are inclusive,
+timezone-aware, and ordered. Both routes require an active authenticated account.
+
+### Reference-data rules
+
+A set has an immutable unique machine code, editable Unicode name/description, system and
+active flags, and timestamps. A value has a real RESTRICT FK to its set, immutable code
+unique within that set, editable Unicode label/description, nonnegative sort order,
+active flag, optional validity dates, and timestamps. A value cannot move sets. Codes
+must match `[a-z][a-z0-9_]{0,99}` after trimming. Date bounds must be ordered in both API
+validation and PostgreSQL; they are descriptive metadata and do not automatically hide
+values or introduce clinical eligibility rules. Values sort by sort_order, label, code,
+and UUID. Lists use the shared bounded pagination envelope.
+
+Any active authenticated user can read active reference sets/values, including users
+without a staff profile or administrative role. Global `reference_data.manage` is required
+for all changes and `include_inactive=true`; a location-scoped grant does not confer
+management over these global lists. Managers can inspect inactive set details. Ordinary
+readers cannot see inactive sets or their children. Deactivating a parent hides its
+children without changing their individual flags; reactivation preserves those flags.
+An inactive parent rejects new active children and child reactivation. Editing an existing
+child's display metadata while its parent is inactive is allowed for managers.
+
+Creation produces active, non-system sets and active values. API callers cannot set
+`is_system`, change a code/parent, or patch active flags; use the dedicated lifecycle
+routes. System-controlled sets **and their values** reject all API mutations, including
+administrator changes, with 409; code-controlled migrations may manage them in future.
+There are no physical-delete endpoints. Each successful mutation uses the shared audit
+writer in the same transaction. Reference data is read from PostgreSQL, with no Redis cache.
+
+### Stage 5 endpoints
+
+All paths below are relative to `/api/v1`; all require Bearer authentication and use
+`Cache-Control: no-store` and the standard error envelope.
+
+| Method | Path | Access |
+| --- | --- | --- |
+| GET | `/audit/events` | Global or scoped `audit.read` |
+| GET | `/audit/events/{event_id}` | Same scope as list |
+| GET | `/reference-data/sets` | Active authenticated user |
+| POST | `/reference-data/sets` | Global `reference_data.manage` |
+| GET | `/reference-data/sets/{set_code}` | Active authenticated user; inactive requires manager |
+| PATCH | `/reference-data/sets/{set_code}` | Global `reference_data.manage` |
+| POST | `/reference-data/sets/{set_code}/deactivate` | Global `reference_data.manage` |
+| POST | `/reference-data/sets/{set_code}/reactivate` | Global `reference_data.manage` |
+| GET | `/reference-data/sets/{set_code}/values` | Active authenticated user |
+| POST | `/reference-data/sets/{set_code}/values` | Global `reference_data.manage` |
+| PATCH | `/reference-data/values/{value_id}` | Global `reference_data.manage` |
+| POST | `/reference-data/values/{value_id}/deactivate` | Global `reference_data.manage` |
+| POST | `/reference-data/values/{value_id}/reactivate` | Global `reference_data.manage` |
+
+For manual API checks, obtain an access token using the existing login flow and keep it
+in memory. This example creates only synthetic demonstration data:
+
+```powershell
+$base = 'http://127.0.0.1:8001/api/v1'
+$headers = @{ Authorization = "Bearer $accessToken" }
+$body = @{ code = 'example_list'; name = 'Example list' } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$base/reference-data/sets" -Headers $headers -ContentType 'application/json' -Body $body
+$body = @{ code = 'example_value'; label = 'Example label'; sort_order = 1 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$base/reference-data/sets/example_list/values" -Headers $headers -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Uri "$base/audit/events?category=reference_data&page_size=25" -Headers $headers
+Invoke-RestMethod -Uri "$base/reference-data/sets?include_inactive=true" -Headers $headers
+```
+
+Stage 5 execution evidence, migration round trip, regression results and the complete
+acceptance checklist are recorded in [STAGE5_VERIFICATION.md](STAGE5_VERIFICATION.md).
+The Stage 6 identity foundation is documented below.
+
+
+## CMAM Patient Identity Strategy
+
+"Patient identity is a shared CMAM foundation. SFP/MAM will be the first fully implemented clinical component, but Patient is not an SFP-specific record."
+
+A Patient is a durable person/child identity with an internal UUID, first/middle/last names,
+optional controlled sex value, optional exact date of birth, and registration provenance.
+Future CMAM episodes and component enrollments will refer to this identity for supplementary
+feeding, outpatient/inpatient care, community screening and referrals. None of those clinical
+workflows is implemented here.
+
+There is no speculative universal CMAM number or patient-identifiers table. A future SFP
+registration number belongs to its SFP/component enrollment, not lifelong identity.
+registration_location_id records where the identity was initially created. It is neither
+residence, ownership, permanent facility nor current treatment site. State, community,
+outreach and other active location types can be valid registration contexts. Registration
+location and registering UserAccount are immutable through ordinary PATCH.
+
+Community/place of origin is deliberately deferred: the supplied forms do not resolve whether
+it means residence, origin, catchment or service community. No address/residence field was guessed.
+DOB is optional and stored as a DATE without timezone conversion. API and database checks reject
+future dates against the UTC calendar date. Missing DOB stays null; no sentinel date or age-to-DOB
+conversion is used. Age is time-dependent and is not permanently stored on Patient. A future
+age-at-admission observation belongs to enrollment/admission.
+
+MUAC, weight, height, WFH, oedema, admission, nutritional status, ration and treatment fields are
+absent. Patient is separate from future programme records, visits and measurements.
+
+### Provisional sex reference data
+
+Migration 6f04c13a9e28 follows the inspected Stage 5 head 5e93b02f8d17. It creates a controlled
+reference set with code sex and values male/Male and female/Female. The source basis is the
+supplied Stage 6 brief's account of M/F on SFP operational forms, not an independently established
+current national specification.
+
+**PROVISIONAL — PENDING STAKEHOLDER / CURRENT NATIONAL PROGRAMME VALIDATION**
+
+The migration comments and stored descriptions carry this qualification. Only these two
+source-derived values are seeded; no speculative sex values, caregiver taxonomy or other
+clinical lists are introduced. The FK design permits future validated values without changing
+Patient schema. Both null sex and null DOB are supported.
+
+Requests use sex_code, resolved exclusively through the active, system-controlled sex set.
+Arbitrary values and values from another set are rejected. Direct sex_reference_value_id input
+is not accepted. PostgreSQL enforces the reference FK; set membership is validated by the service.
+Existing records retain their reference representation even if a controlled migration later
+deactivates a value. The normal reference-data API cannot edit this system set or its children.
+
+Seed UUIDs are deterministic and repeat-safe. A pre-existing user-managed sex dictionary or
+conflicting value identity makes migration fail and roll back rather than appropriating that data.
+There is no startup seeding.
+
+### Names and search
+
+Display names preserve Unicode, spaces, apostrophes, hyphens and punctuation, with only outer
+whitespace trimmed. Required first/last names are nonblank; middle name is optional. Display
+names are bounded to 100 characters and normalized representations to 600. Control characters
+are rejected; there is no English-only name regex or ASCII transliteration.
+
+One normalization function applies Unicode NFKC, casefold, trim and whitespace collapse.
+Persisted normalized columns are private to matching/search and cannot be edited through APIs.
+First/last exact-name filters use these columns and indexes. General q search splits normalized
+words and requires every word to occur literally in at least one name component; percent and
+underscore are escaped rather than treated as wildcards. General substring search is filtered
+by scope and does not promise indexed infix matching. No pg_trgm, ML or search service was added.
+
+Patient indexes cover registration location, normalized first/last names, DOB, sex and
+created_at+UUID. Caregiver indexes cover normalized first/last names and phone. Relationship
+indexes support patient history and active caregiver links, with partial unique indexes
+preventing duplicate active pairs and multiple active primary contacts. Foreign keys use RESTRICT.
+There is no unique name/DOB/phone constraint that would incorrectly reject distinct people.
+
+Patient lists use the shared page envelope, default 25 and maximum 100, ordered newest first
+with UUID tie-breaking. Filters are q, first_name, last_name, sex_code, date_of_birth and
+registration_location_id. Summaries contain identity, sex and the registration location summary.
+Detail includes immutable registration actor, timestamps and up to 100 active caregiver
+relationships; caregivers_has_more signals further rows available through the paginated nested API.
+
+### Permissions and provisional scope
+
+The migration adds patients.read, patients.create and patients.update to the normal RBAC catalog
+and system_administrator, giving 18 total permissions. No programme/health-worker roles are seeded.
+Global permissions work everywhere; location grants flow downward through the existing AccessService.
+
+Stage 6 patient access is based on registration provenance only because clinical/service records
+do not exist yet. Future authority may derive from screening, SFP/OTP/inpatient sites, visits,
+referrals or transfers. Those semantics remain deferred and need no redesign of Patient identity.
+
+Registration requires patients.create at an existing active registration location. Listing,
+detail and caregiver reads require patients.read in the patient's scope. Identity and caregiver
+changes require patients.update there. Registration at inactive locations is rejected; earlier
+identity remains readable/updateable under existing grants, since provenance does not change.
+
+Authorization is applied in SQL before search, totals, pagination and duplicate results.
+Hidden/missing patient UUIDs return the same 404 once the actor has an applicable permission;
+absence of any required permission returns 403. Revocation takes effect with the same JWT.
+No request bodies, query strings, names, DOB or phone numbers enter generic operational logs.
+
+### Caregivers and explicit sharing
+
+Caregiver holds first/middle/last names and optional phone. Phone normalization removes spaces
+and common separators and preserves a leading plus. No country prefix is guessed and no number
+is globally unique. Shared phones and identical caregiver names are allowed.
+
+PatientCaregiver retains its own UUID, linked time/actor, primary flag, and optional ended
+time/actor/reason. Relationships end rather than being deleted. End reasons are bounded to 500
+characters and are not copied into audit details. No mother/father/guardian taxonomy was invented.
+
+A Patient can have multiple caregivers and at most one active primary contact. Creating/linking
+a caregiver with is_primary_contact=true or using make-primary atomically demotes the existing
+primary. Repeating make-primary for the current primary is a no-op. Ending the primary does not
+promote someone else; there may be no primary contact. Ended relationships remain available through
+include_ended=true. Relinking creates a new historical relationship row.
+
+Sharing across siblings is explicit through the link endpoint. The caller needs update access to
+the target Patient and read visibility to the caregiver through at least one active patient link,
+or global patients.read. Guessing a caregiver UUID cannot expose it. Ending the last relationship
+means only global readers can rediscover/relink that caregiver in Stage 6. No unrestricted
+caregiver list/search endpoint exists and matching name/phone never automatically links records.
+
+Editing shared caregiver identity requires update access to every actively linked Patient or
+global patients.update. A cross-scope denial reveals no other patient IDs/names. Ending or
+changing primary affects only the authorized patient's relationship. Historical relationships
+retain their link lifecycle, not immutable snapshots of caregiver identity.
+
+### Deterministic duplicate review
+
+POST /patients/duplicate-check requires patients.create at the requested active location.
+It returns at most 25 read-visible candidates, strongest first, with has_more when truncated.
+Matching uses normalized names, exact available DOB, and active caregivers only.
+
+| Evidence | Match |
+| --- | --- |
+| Same normalized first AND last name, with same non-null DOB | strong |
+| Same normalized first AND last name, with matching normalized caregiver phone | strong |
+| Same normalized first AND last name without either strong signal | possible |
+| Same first OR last name, plus same DOB, caregiver phone, or caregiver first+last name | possible |
+| Sex alone, DOB alone, caregiver evidence alone, or partial child name alone | none |
+
+Matching middle name and sex are reported as supporting reasons. Sex never qualifies or upgrades
+a candidate independently. Conflicting sex is reported as different_sex without suppressing a
+name/DOB match or changing its level. Same names with different DOB remain possible unless the
+independent caregiver-phone rule is also satisfied. Missing DOB does not prevent name/caregiver
+matching. Punctuation and accents are retained, so this deliberately does not claim fuzzy matching.
+
+Both strong and possible candidates require explicit review. POST /patients always reruns detection
+inside its transaction; it returns 409 PATIENT_DUPLICATE_REVIEW_REQUIRED with safe, read-visible
+summaries unless duplicate_review_confirmed=true. Confirmed registration creates a distinct UUID
+and a minimal review audit event. Existing patients are never merged, redirected or modified by registration. Ordinary identity
+corrections through PATCH are audited but do not run the registration review workflow.
+A supplied bounded review note is not retained; only a note-provided flag is audited to avoid
+free-text PHI in audit history.
+
+Duplicate detection searches only the caller's legitimate patients.read scope. A create-only
+caller receives no candidate identities. Hidden matches produce neither a conflict nor a hidden
+count. This deliberately permits duplicates across unreadable scopes; nationwide matching needs
+a separately designed privacy-preserving workflow. Confirmation applies to the current rerun,
+including any additional candidates found since a preflight check. Large results are bounded
+and clearly marked as truncated; this is a conservative review aid, not proof of identity.
+
+### Transactions, concurrency and audit
+
+Patient, optional nested caregiver, relationship and all associated audit events share one
+transaction. Every subsequent mutation also fails closed on audit insertion failure. No-op
+Patient/Caregiver PATCH requests do not emit update events.
+
+Patient workflows use a shared form of the existing RBAC advisory guard; administrative changes
+take that guard exclusively. Current account/session state is revalidated under the existing auth
+locks. Concurrent domain writers can proceed while grants/location state stay stable during
+each mutation. No Patient table lock is taken.
+
+Registration acquires sorted transaction advisory locks on opaque hashes of normalized first-name
+and last-name buckets before checking duplicates. Every supported match shares at least one such
+bucket, so concurrent visible unconfirmed registrations cannot both bypass the recheck. Identity
+updates lock both old and new buckets. Common names can serialize registrations; these locks
+coordinate only online application writes, not arbitrary external SQL or future imports.
+Patient row locks serialize relationship/primary changes. Caregiver row locks also serialize
+cross-patient linking, ending and identity updates; database partial unique indexes are the final
+barrier. Lock ordering is consistent: RBAC guard, actor, patient where applicable, caregiver or
+sorted name buckets. See [PostgreSQL locking](https://www.postgresql.org/docs/17/explicit-locking.html).
+
+New stable events are:
+- PATIENT.CREATED
+- PATIENT.UPDATED
+- PATIENT.DUPLICATE_REVIEW_CONFIRMED
+- CAREGIVER.CREATED
+- CAREGIVER.UPDATED
+- PATIENT.CAREGIVER_LINKED
+- PATIENT.CAREGIVER_ENDED
+- PATIENT.PRIMARY_CAREGIVER_CHANGED
+
+These non-clinical identity events reuse the existing system audit category, with domain-specific
+event codes and resource types. This preserves Stage 5 audit constraints and immutable history
+across migration rollback. All carry the initiating patient's registration location, actor and
+request ID. Details contain only IDs, changed field names and review flags, not names, DOB, phone,
+free-text reasons or full snapshots. Downgrade removes Stage 6 identity tables and its exact seed
+records/permissions, while preserving previous-stage records and immutable audit rows.
+
+### Stage 6 endpoints
+
+All paths below are relative to /api/v1, require Bearer authentication, and return no-store.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | /patients | patients.read |
+| POST | /patients | patients.create at registration location |
+| POST | /patients/duplicate-check | patients.create; candidates also need read visibility |
+| GET | /patients/{patient_id} | patients.read |
+| PATCH | /patients/{patient_id} | patients.update |
+| GET | /patients/{patient_id}/caregivers | patients.read; optional include_ended and pagination |
+| POST | /patients/{patient_id}/caregivers | patients.update |
+| POST | /patients/{patient_id}/caregivers/link | patients.update plus caregiver visibility |
+| PATCH | /patients/{patient_id}/caregivers/{caregiver_id} | patients.update over all active links |
+| POST | /patients/{patient_id}/caregivers/{caregiver_id}/end | patients.update |
+| POST | /patients/{patient_id}/caregivers/{caregiver_id}/make-primary | patients.update |
+
+There are no patient/caregiver delete, merge, identifier, clinical enrollment or offline-sync APIs.
+Errors use the existing safe envelope, with 401/403, hidden UUID 404, duplicate/lifecycle 409,
+invalid sex 400 and request validation 422 documented in OpenAPI.
+
+### Synthetic patient example
+
+Use an existing active registration location and an access token from the documented login flow.
+Only use synthetic data in development.
+
+~~~powershell
+$base = 'http://127.0.0.1:8001/api/v1'
+$headers = @{ Authorization = "Bearer $accessToken" }
+$payload = @{
+    first_name = 'Synthetic'; last_name = 'Example'
+    sex_code = 'female'; date_of_birth = $null
+    registration_location_id = $locationId
+    primary_caregiver = @{
+        first_name = 'Example'; last_name = 'Contact'; phone_number = $null
+    }
+} | ConvertTo-Json -Depth 4
+$patient = Invoke-RestMethod -Method Post -Uri "$base/patients" -Headers $headers -ContentType 'application/json' -Body $payload
+Invoke-RestMethod -Uri "$base/patients?q=Synthetic%20Example" -Headers $headers
+Invoke-RestMethod -Uri "$base/patients/$($patient.id)/caregivers?include_ended=true" -Headers $headers
+~~~
+
+If registration returns a duplicate-review conflict, inspect the authorized candidate summaries
+and explicitly confirm only after review. Do not automatically retry every conflict with confirmation.
+
+See [STAGE6_VERIFICATION.md](STAGE6_VERIFICATION.md) for Stage 6 evidence. Stage 7 adds the
+generic CMAM programme lifecycle foundation below; it does not add a treatment workflow.
+
+## CMAM programme architecture
+
+The shared Patient identity is separate from each period of programme management:
+
+~~~text
+Patient
+  ├── CMAM Episode 1
+  │     ├── Supplementary Feeding enrollment
+  │     └── Outpatient Care enrollment (can overlap)
+  └── CMAM Episode 2 (after Episode 1 has closed)
+~~~
+
+Patient remains a lasting identity. A `CmamEpisode` records one overall period of CMAM care;
+each `ComponentEnrollment` records participation in one component at one service location.
+Changing service site or component does not rewrite Patient registration provenance or create a
+new Episode automatically.
+
+The migration seeds exactly three system-controlled structural components:
+
+| Code | Label | Structural description |
+| --- | --- | --- |
+| `supplementary_feeding` | Supplementary Feeding | MAM management |
+| `outpatient_care` | Outpatient Care | SAM care without medical complications |
+| `inpatient_care` | Inpatient Care | SAM care with medical complications |
+
+The supplied training material supports these names and broad purposes. They remain
+**PROVISIONAL — PENDING STAKEHOLDER / CURRENT NATIONAL PROGRAMME VALIDATION**. Descriptions are
+not admission criteria or treatment guidance. No application endpoint can invent, edit or delete
+components. The active component catalogue is readable by any authenticated account.
+
+An Episode has an opening date, opening location and actor, plus optional closing date and actor.
+Its status is derived from whether `closed_on` is null. A partial unique index enforces at most
+one open Episode per Patient. This is a V1 structural rule subject to stakeholder validation;
+episodes are closed, not reopened, and a later return may be represented by a new Episode.
+
+Enrollments retain their start/end dates, service location and actors. Different components can
+overlap in one Episode. A partial unique index allows at most one active enrollment for the same
+Episode + component, while keeping ended history so that a later enrollment in that component can
+be represented by another row. An Episode cannot close while any component enrollment remains
+active. Ending an enrollment never closes the Episode automatically. Opening locations and new
+service locations must be active; existing history remains readable after location/component
+deactivation.
+
+Programme dates are calendar `DATE` values. Episode opening cannot be future-dated; date ordering
+is enforced by the lifecycle service and database constraints where the rule depends on one row.
+The service checks cross-record rules such as enrollment after Episode opening and closure only
+after all enrollments end.
+
+Episode and enrollment write methods live in the internal `CmamService`. They require and join a
+caller-owned SQLAlchemy transaction, flush changes and append audit events without committing.
+This lets future component workflows compose Episode, enrollment, component-specific records and
+audits in one transaction. Episode opens serialize on the Patient row. Enrollment starts share a
+per-Episode advisory lock and use an additional per-Episode/component lock; distinct components
+can start concurrently. The database partial indexes remain the final duplicate guard.
+
+The Stage 7 service endpoints are read-only. They expose no generic Episode/enrollment create,
+close, update or delete route; future component workflows will own lifecycle mutations.
+
+| Method | Path | Access |
+| --- | --- | --- |
+| GET | `/api/v1/cmam/components` | Any authenticated active account |
+| GET | `/api/v1/patients/{patient_id}/cmam-episodes` | `patients.read` under Patient visibility |
+| GET | `/api/v1/cmam/episodes/{episode_id}` | `patients.read` for its Patient |
+| GET | `/api/v1/cmam/episodes/{episode_id}/enrollments` | `patients.read` for its Patient |
+
+### Patient visibility at service sites
+
+`patients.read` now includes a Patient when the actor can read either the registration location
+or any component enrollment service location in that Patient's CMAM history. Existing
+location-descendant scope rules still apply. The same SQL predicate controls Patient list and
+detail, duplicate candidates, nested caregiver reads and Episode endpoints. It is applied before
+counts, search and pagination, so repeated episodes/enrollments do not duplicate Patient results
+or expose inaccessible branch identities.
+
+`patients.update` remains tied to the Patient registration location or global authority. A read
+grant at an enrollment site does not grant permission to edit core identity. Caregiver identity
+updates still require update authority for every active linked Patient or global authority.
+
+The four programme audit events are `CMAM.EPISODE_OPENED`, `CMAM.EPISODE_CLOSED`,
+`CMAM.COMPONENT_ENROLLMENT_STARTED` and `CMAM.COMPONENT_ENROLLMENT_ENDED`. They use the dedicated
+`cmam` category and store resource IDs, actor, location, request context and safe component codes;
+they do not copy Patient names or clinical information. The migration widens the existing audit
+category constraint. If it is downgraded after immutable CMAM audit events exist, it preserves
+`cmam` as an allowed historical category.
+
+Stage 7 itself contains no SFP registration number, entry/exit category or clinical measurement.
+Stage 8 adds only the SFP admission subset described below. No clinical thresholds or treatment
+decisions are encoded. See [STAGE7_VERIFICATION.md](STAGE7_VERIFICATION.md) for Stage 7 evidence.
+
+From `backend` in PowerShell, inspect the development database with:
+
+~~~powershell
+docker compose exec api alembic current
+docker compose exec api alembic check
+Invoke-RestMethod http://127.0.0.1:8001/health/ready
+~~~
+
+Do not downgrade Stage 7 against real Episode/enrollment history without a deliberate
+data-retention and migration plan.
+
+## Stage 8 — SFP Enrollment & Admission
+
+Stage 8 adds an SFP-specific admission details row linked one-to-one to the generic
+`ComponentEnrollment`. The generic enrollment remains the authority for patient (through its
+Episode), SFP component, service location, admission date (`enrolled_on`), and actor. The SFP row
+stores only the registration number, controlled entry category, source-form admission observations,
+community context, and optional existing Patient-caregiver relationship. It does not duplicate
+Patient, Episode, enrollment date, or location fields.
+
+```text
+Patient -> CmamEpisode -> ComponentEnrollment(supplementary_feeding) -> SfpAdmission
+```
+
+The admission API accepts an existing `patient_id`; it does not create or edit Patient identity.
+Use the existing Patient list/search/detail and duplicate-check APIs first. Register a genuinely new
+Patient through `POST /api/v1/patients`, then create the SFP admission. A user cannot create an
+admission for a Patient hidden by the established `patients.read` location scope. In particular,
+staff at a receiving SFP site cannot search arbitrary patients registered at another site. A future
+referral/transfer policy must define a narrow cross-site sharing permission before that access can
+be extended; hidden Patients must not be duplicated to work around scope.
+
+The SFP APIs are:
+
+| Method | Path | Required permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions` | `sfp.admissions.create` at the selected service location, plus `patients.read` visibility for the Patient |
+| GET | `/api/v1/sfp/admissions` | `sfp.admissions.read` at each returned service location and `patients.read` visibility |
+| GET | `/api/v1/sfp/admissions/{admission_id}` | Same record and Patient scope as list |
+| PATCH | `/api/v1/sfp/admissions/{admission_id}` | `sfp.admissions.correct`, `sfp.admissions.read`, and `patients.read` |
+
+List filters include Patient ID, enrollment ID, registration number, entry category, service
+location and admission date range. Scope predicates are applied in SQL before total counts and
+pagination. Reads of a linked Patient also require the existing expanded Stage 7 Patient visibility
+rule. The admission API has no DELETE operation and cannot modify Patient identity, the generic
+Episode/enrollment lifecycle, admission date, or service location. `GET /api/v1/reference-data/sets/sfp_entry_category/values`
+returns the system-controlled category list.
+
+Example admission request:
+
+```json
+{
+  "patient_id": "<existing-patient-uuid>",
+  "service_location_id": "<active-facility-uuid>",
+  "admission_date": "2026-11-16",
+  "sfp_registration_number": "recorded-number-as-supplied",
+  "entry_category_code": "direct_new_admission",
+  "age_at_admission": "4 years",
+  "weight_kg": "12.375",
+  "height_cm": "93.40",
+  "muac_mm": 118,
+  "wfh_value": "-2.250",
+  "wfh_reference_standard": "who_z_score",
+  "community": "Community as recorded on the treatment card",
+  "community_leader_name": "Name as recorded",
+  "caregiver_relationship_id": "<existing-patient-caregiver-uuid>"
+}
+```
+
+Admission date is the generic enrollment start date, not a second stored date. Weight is recorded
+in kilograms (`weight_kg`), height in centimetres (`height_cm`), and MUAC in millimetres
+(`muac_mm`). WFH stores a decimal plus either `who_z_score` or `nchs_percent_median`; the two
+scales remain distinct. WHO z-scores may be negative; no clinical cutoff is enforced. Admission age
+is stored as the written text, with no conversion to months or inferred DOB. The SFP site is the
+generic enrollment service location. Community and community leader are admission context, not
+Patient address/identity.
+
+The four controlled entry category codes are `direct_new_admission`,
+`referral_from_inpatient_or_outpatient_care`, `referral_from_other_sfp_site`, and
+`readmission_after_defaulting`. Re-admission creates a new generic enrollment and a new SFP
+admission; prior records remain. The current system cannot confirm that an earlier admission
+defaulted because discharge/exit tracking is deferred, so the category is recorded without
+asserting that prior status.
+
+### Permissions and auditing
+
+Migration `8b2d7f4a1c60` adds `sfp.admissions.read`, `sfp.admissions.create`, and
+`sfp.admissions.correct` to the system permission catalog. It grants these only to the existing
+system administrator role; it creates no SFP role and makes no speculative assignments to other
+roles. An administrator must assign the appropriate permission codes to approved location-scoped
+roles after stakeholder review. Admission create/correction use the existing RBAC mutation guard
+and share one transaction with Stage 7 Episode/enrollment operations, admission persistence and
+audit.
+
+Events are `SFP.ADMISSION_CREATED` and `SFP.ADMISSION_CORRECTED` in the `sfp` audit category.
+Create audit details include the Patient, Episode, enrollment and entry-category IDs/codes;
+correction details include changed field names and category before/after. Measurements, caregiver
+names and registration numbers are not copied into audit details. If audit or admission persistence
+fails, the Episode, enrollment and SFP row roll back together. Corrections cannot alter the linked
+Patient or generic lifecycle.
+
+### Provisional source mapping and open decisions
+
+The supplied Stage 8 brief quotes the treatment-card fields and four entry categories. The referenced
+training handout files themselves were not present in this repository at implementation time, so no
+extra fields or policy were inferred from them. Current programme stakeholders must validate the
+mapping and settle:
+
+- Registration-number format, generation process, uniqueness scope and whether numbers are reused.
+  The value is stored on each SFP admission, is not unique-constrained, and is never a Patient ID.
+  The duplicate warning only compares records the actor can already read.
+- Current national admission criteria, eligible groups and required admission fields. All
+  anthropometric values are descriptive observations only; no admission approval/rejection or
+  threshold rule runs.
+- Beneficiary groups beyond the supplied child treatment-card example, especially maternal
+  admissions, for which the supplied brief says the matching form is incomplete.
+- Which approved facility roles receive read/create/correction permissions.
+- The narrow referral/transfer permission and audit requirements needed for a receiving site to
+  find an otherwise hidden Patient.
+- How discharge records will establish whether a previous admission defaulted and whether that
+  record should be linked to a later readmission.
+
+Follow-up, treatment, ration, referral, discharge, inventory, outpatient/inpatient workflows,
+reporting and offline synchronization remain deferred. See
+[STAGE8_VERIFICATION.md](STAGE8_VERIFICATION.md) for the migration, test, Docker and acceptance
+evidence. Do not downgrade Stage 8 after real admission history has been recorded without a
+deliberate retention/migration plan.
+
+## Stage 9 - SFP follow-up visits and anthropometry
+
+Stage 9 records each follow-up as an `SfpFollowUpVisit` child of one `SfpAdmission`:
+
+```text
+Patient -> CmamEpisode -> ComponentEnrollment -> SfpAdmission -> SfpFollowUpVisit (many)
+```
+
+The visit table contains only `sfp_admission_id`, `visit_date`, `weight_kg`, `height_cm`,
+`muac_mm`, `wfh_value`, `wfh_reference_standard`, `remarks`, and the shared UUID and timestamps.
+It does not repeat Patient, Episode, enrollment, location, actor, or admission baseline columns.
+The restrictive foreign key preserves visit history; there is no ordinary DELETE endpoint and no
+unique visit-date constraint. Multiple visits may be recorded on the same date, and there is no
+maximum number of visits. Histories sort by visit date, creation timestamp, then visit ID.
+
+Measurements use the same storage precision as admission: weight `NUMERIC(7,3)` in kilograms,
+height `NUMERIC(7,2)` in centimetres, integer MUAC in millimetres, and WFH `NUMERIC(7,3)` with the
+distinct `who_z_score` or `nchs_percent_median` code. WFH and its reference code are paired;
+negative WHO z-scores are valid, while negative physical measurements and negative NCHS
+percent-of-median values are rejected. All measurement fields may be omitted, including together;
+the required measurement combination is not yet defined by validated programme policy. WFH is
+stored as supplied and never calculated from weight or height.
+
+Visit date records when the visit occurred, separate from server `created_at` and `updated_at`.
+Dates before admission and future dates are rejected; no monthly interval or height cadence is
+enforced. The admission's original measurements remain on the nested `admission` object in both
+the visit detail and visit-history responses. Corrections can change visit data and date, but never
+the admission link or its baseline. A correction must include the returned `expected_updated_at`
+timestamp; stale corrections receive HTTP 409.
+
+The API is:
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions/{admission_id}/visits` | `sfp.visits.create` at the enrollment service location, plus existing `patients.read` visibility |
+| GET | `/api/v1/sfp/admissions/{admission_id}/visits` | `sfp.visits.read` and `patients.read` visibility |
+| GET | `/api/v1/sfp/visits/{visit_id}` | `sfp.visits.read` and `patients.read` visibility |
+| PATCH | `/api/v1/sfp/visits/{visit_id}` | `sfp.visits.read`, `sfp.visits.correct`, and `patients.read` visibility |
+
+Example request:
+
+```json
+{
+  "visit_date": "2026-11-16",
+  "weight_kg": "12.625",
+  "height_cm": "94.20",
+  "muac_mm": 119,
+  "wfh_value": "-1.875",
+  "wfh_reference_standard": "who_z_score",
+  "remarks": "Recorded as written on the treatment card"
+}
+```
+
+Example response fields include `id`, `sfp_admission_id`, `visit_date`, measurements, `remarks`,
+`created_at`, `updated_at`, and a nested `admission` containing Patient and enrollment context plus
+admission baseline measurements. The history endpoint wraps visits in the existing paginated
+response and includes that same admission context. List filters are `visit_date_from` and
+`visit_date_to`.
+
+Migration `2c9f7e4b6a10` adds `sfp_follow_up_visits` and the three system-controlled visit
+permissions. The migration grants them only to the existing system administrator role; facility
+role assignments require the approved role matrix. Visit create and correction use the existing
+RBAC mutation guard, admission/service-location/Patient visibility scopes, and immutable audit
+service. Events are `SFP.FOLLOW_UP_VISIT_CREATED` and `SFP.FOLLOW_UP_VISIT_CORRECTED`; metadata
+includes record and linkage IDs, location, visit date, and changed field names. Anthropometric
+values, WFH reference values, remarks, and before/after clinical values are excluded. Audit and
+visit writes share one request transaction.
+
+New visits require the linked supplementary-feeding enrollment to remain active; ended admissions
+retain authorized read access to prior visits. Stage 9 does not reopen or end episodes or
+enrollments. No idempotency mechanism exists in the project, so retrying a POST can create another
+visit; clients should avoid blind retries. The API intentionally does not deduplicate by admission
+and date because multiple same-day sessions are valid.
+
+The source summary supplied in the Stage 9 brief maps the treatment-card Date, Weight, Height,
+MUAC, WFH, and Remarks columns to these fields. The cited handout files were not present in the
+repository, so no additional fields or current national clinical rules were inferred. Iron,
+medicines, vaccines, EPI, rations, referrals, discharge, reminders, and supervisory checklist
+workflows remain out of scope. Confirm measurement combinations and frequency, height cadence when
+WFH is used, WFH standard policy, beneficiary-group differences, and facility-role assignments
+with programme stakeholders. See [STAGE9_VERIFICATION.md](STAGE9_VERIFICATION.md) for actual
+migration, regression, runtime, and security verification results. Do not downgrade Stage 9 after
+follow-up history exists; the migration explicitly refuses to drop non-empty visit history.
+
+## Stage 10 - SFP intervention recording and ration issues
+
+Stage 10 records source-form intervention events and beneficiary ration issues under an existing
+`SfpAdmission`. Neither record duplicates Patient identity, admission baselines, enrollment,
+service location, or actor identity. These are recording functions: they do not prescribe, schedule,
+recommend, calculate or approve interventions or ration quantities.
+
+`SfpInterventionRecord` stores the linked admission, a controlled intervention category reference,
+the date recorded as given/provided, and an optional short description for the `other` category.
+The provisional system reference set `sfp_intervention_type` contains `vitamin_a`, `mebendazole`,
+`measles_vaccination`, `epi_update`, and `other`, following the treatment-card source summary. It
+contains no dosage, schedule, eligibility or treatment rules. These categories await programme
+validation. The ambiguous Iron column was not interpreted or modeled.
+
+`SfpRationIssue` stores the linked admission, distribution date, ration type as recorded, positive
+Decimal quantity (`NUMERIC(14,3)`), and a separately recorded unit. Type and unit are bounded
+text; there is no approved commodity catalogue or unit list. Multiple items and multiple issues on
+one date are supported without a 13-week or record-count limit. Ration records do not include
+anthropometric measurements and do not change stock; no inventory ledger, stock deduction or
+ration calculation exists.
+
+The API is:
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions/{admission_id}/interventions` | `sfp.interventions.create` |
+| GET | `/api/v1/sfp/admissions/{admission_id}/interventions` | `sfp.interventions.read` |
+| GET | `/api/v1/sfp/interventions/{record_id}` | `sfp.interventions.read` |
+| PATCH | `/api/v1/sfp/interventions/{record_id}` | `sfp.interventions.read` and `sfp.interventions.correct` |
+| POST | `/api/v1/sfp/admissions/{admission_id}/ration-issues` | `sfp.rations.create` |
+| GET | `/api/v1/sfp/admissions/{admission_id}/ration-issues` | `sfp.rations.read` |
+| GET | `/api/v1/sfp/ration-issues/{record_id}` | `sfp.rations.read` |
+| PATCH | `/api/v1/sfp/ration-issues/{record_id}` | `sfp.rations.read` and `sfp.rations.correct` |
+
+All routes also enforce existing Patient visibility and service-location scope. New records require
+an active supplementary-feeding enrollment and an event date on or after admission that is not in
+the future. Authorized historical reads and corrections remain available after enrollment end.
+Corrections use `expected_updated_at`; stale corrections return HTTP 409. There are no DELETE
+routes. All six new permissions are separate and initially granted only to `system_administrator`.
+
+Audit events are `SFP.INTERVENTION_RECORDED`, `SFP.INTERVENTION_CORRECTED`,
+`SFP.RATION_ISSUE_RECORDED`, and `SFP.RATION_ISSUE_CORRECTED`. Metadata carries identifiers,
+location, event/distribution date, and changed field names. Intervention descriptions, ration type,
+quantity, unit, measurements, and before/after values are excluded. Business writes and audit events
+share the caller-owned transaction; audit failure rolls back each mutation.
+
+Migration `4a9e6d1c7b32` follows Stage 9 head `2c9f7e4b6a10`, adds the two record tables and
+controlled intervention references, and safely refuses downgrade if either history table is
+non-empty. No general idempotency mechanism exists: retrying a successful ration POST can create a
+duplicate issue, and the API makes no offline or retry-safety claim.
+
+Confirm the currently used treatment/ration forms, intervention categories, Iron-field meaning,
+commodity types, quantity units, multi-item issue workflow, recipient acknowledgement, operational
+verification needs, and role assignments with programme stakeholders. The [CMAM Training Module 6
+handouts](https://sites.pitt.edu/~super1/Pirzado/CMAM%20Training%20Module%206-handouts%20.pdf)
+provide source-form evidence, not approved current Nigerian clinical policy. See
+[STAGE10_VERIFICATION.md](STAGE10_VERIFICATION.md) for migration, test, runtime and acceptance
+evidence.
+
+## Stage 11 - SFP exit recording and enrollment closure
+
+Stage 11 adds one source-form exit record to each existing `SfpAdmission`. It maps Handout 6.7's
+Discharge section: Date, Weight, Height, WFH, MUAC (mm), Length of Stay (days), and Status. Exit
+weight is kg, height is cm, WFH uses the existing WHO z-score or NCHS percent-of-median value and
+reference standard, and MUAC is mm. All measurements and length of stay are optional; LOS is an
+integer entered from the form and is never calculated. Discharge measurements remain separate from
+admission baselines and follow-up visits.
+
+The provisional system-controlled `sfp_exit_category` reference set contains `cured`, `died`,
+`defaulted`, `non_recovered`, and `referral`, with labels Cured, Died, Defaulted, Non-recovered, and
+Referral. These are recording choices transcribed from the source form, not independently validated
+clinical rules or discharge eligibility criteria. Current Nigerian programme use and any additional
+categories require programme validation.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/sfp/admissions/{admission_id}/exit` | `sfp.exits.create` |
+| GET | `/api/v1/sfp/admissions/{admission_id}/exit` | `sfp.exits.read` |
+| GET | `/api/v1/sfp/exits/{exit_id}` | `sfp.exits.read` |
+| PATCH | `/api/v1/sfp/exits/{exit_id}` | `sfp.exits.read` and `sfp.exits.correct` |
+
+The service derives Patient, Episode, enrollment, location, and actor from the authenticated
+admission context. It checks Patient visibility and location scope. Creating an exit, ending only
+the linked supplementary-feeding `ComponentEnrollment` through `CmamService`, and recording audit
+events share the caller-owned transaction. The generic CMAM Episode and sibling enrollments remain
+open. The source-form `exit_date` is the effective date stored in `ComponentEnrollment.ended_on`;
+both are date values, while `created_at` and audit timestamps represent system-recorded time.
+Correcting an exit date synchronizes the linked enrollment through the shared lifecycle service;
+corrections never reopen an enrollment. An already-ended enrollment without an exit record returns
+a conflict for reconciliation. The unique `sfp_admission_id` constraint is the final guard against
+concurrent duplicates: only one request succeeds and the other receives HTTP 409. Retrying a POST
+that already succeeded also returns 409 because the admission has an exit; no general offline or
+retry-safe idempotency is claimed. After exit, new follow-up visits, interventions and ration
+issues for that admission return 409, while authorized reads and corrections of history remain
+available. A readmission uses the existing admission workflow and creates a new `SfpAdmission`.
+
+Audit events are `SFP.EXIT_RECORDED` and `SFP.EXIT_CORRECTED`, alongside the existing generic
+component-end lifecycle event. SFP exit metadata contains identifiers, location, exit date and
+corrected field names. It excludes status/category values, measurements, WFH standard, LOS, and
+before/after values. A stale `expected_updated_at` returns HTTP 409. No DELETE, reversal, referral
+transfer, OTP/inpatient enrollment, treatment decision, or clinical discharge classification is
+provided.
+
+Programme validation remains required for: the five categories against the current Nigerian SFP
+treatment card; additional statuses; mandatory measurements; manual versus calculated LOS and its
+day-count convention if calculated; discharge eligibility and recovery criteria; defaulting and
+non-recovery definitions; referral destination and receiving-facility records; caregiver or staff
+verification; the facility role matrix; whether the generic Episode should remain open after SFP
+exit; and any administrative reversal process. These pending decisions do not block recording the
+source-form fields. The [CMAM Training Module 6 handouts](https://sites.pitt.edu/~super1/Pirzado/CMAM%20Training%20Module%206-handouts%20.pdf)
+are a field-mapping source, not approved current Nigerian policy. See
+[STAGE11_VERIFICATION.md](STAGE11_VERIFICATION.md) for migration, test, runtime, and acceptance
+evidence.
+
+## Stage 12 - OTP admission and outpatient care enrollment
+
+Stage 12 admits an existing Patient to the existing `outpatient_care` programme component and
+records the admission section of the OTP Treatment and Follow-up Card. The card is preserved
+unmodified at [docs/source_forms/OTP-Treatment-and-Follow-up.pdf](../docs/source_forms/OTP-Treatment-and-Follow-up.pdf).
+Every page 1 and page 2 label is mapped, implemented or deferred, in
+[docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md](../docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md).
+The card is field-mapping evidence; it uses Ethiopian administrative terms and is not approved
+current Nigerian programme policy.
+
+`OtpAdmission` (`otp_admissions`) belongs to exactly one `ComponentEnrollment`
+(unique `component_enrollment_id`, `ON DELETE RESTRICT`). Patient, Episode, admission date
+(`ComponentEnrollment.enrolled_on`) and OTP Site (`ComponentEnrollment.service_location_id`) are
+derived from the enrollment and not duplicated. Patient name and sex stay on `Patient`. Stored
+source fields: Registration No. (manual, no uniqueness or format), Age (months), distance to the
+house in hours, referral source and referrer name, admission type, admission route, Re-Admission
+(relapse) yes/no, additional information, bilateral pitting oedema grade, MUAC in **cm**, weight
+kg, height/length cm, WFH as recorded text, and the admission-criteria tick boxes. MUAC is not
+converted to mm, WFH is not given a reference standard or calculated, age is not converted to a
+date of birth, and no threshold, SAM/MAM classification or eligibility rule exists.
+
+System-controlled provisional reference sets, seeded with deterministic IDs and source labels:
+`otp_admission_type` (New Case, Relapse, Returned Defaulter), `otp_admission_route` (From
+Routine or Community Health Days, From Stabilisation Centre, Stabilisation Centre Refusal),
+`otp_referral_source` (Community Volunteer, Other (neighbours etc.), Self-referred) and
+`otp_bilateral_pitting_oedema` (+, ++, +++). SFP entry categories are not reused. Admission type
+and route are separate optional fields because the form prints them in one "circle" row
+without saying whether one or two are circled.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions` | `otp.admissions.create` at the OTP Site, plus Patient visibility |
+| GET | `/api/v1/otp/admissions` | `otp.admissions.read` (scoped list, paginated, filters) |
+| GET | `/api/v1/otp/admissions/{admission_id}` | `otp.admissions.read` |
+| PATCH | `/api/v1/otp/admissions/{admission_id}` | `otp.admissions.read` and `otp.admissions.correct` |
+
+The three permissions are initially granted only to `system_administrator`. Creation checks
+create permission at the requested OTP Site and Patient visibility (an invisible Patient is
+404), then, in one caller-owned transaction, reuses the Patient's open CMAM Episode or opens one
+through `CmamService.get_or_open_episode`, starts the `outpatient_care` enrollment through
+`CmamService.start_component_enrollment`, inserts the admission and records the audit event.
+Any failure rolls all of it back. Existing Stage 7 rules apply unchanged: one active
+`outpatient_care` enrollment per Episode (a duplicate returns 409 `CMAM_ACTIVE_ENROLLMENT_EXISTS`),
+no enrollment before the Episode opened, active site and component. An SFP enrollment, an
+inpatient enrollment and the Episode are never ended or closed, and an SFP exit never creates an
+OTP admission.
+
+Corrections require a timezone-aware `expected_updated_at` (stale: 409
+`OTP_ADMISSION_VERSION_CONFLICT`). Patient, enrollment, Episode, OTP Site, admission date and actor
+are not correctable. Audit events `OTP.ADMISSION_CREATED` and `OTP.ADMISSION_CORRECTED` carry only
+the admission, Patient, Episode and enrollment IDs and, for corrections, changed field names. No
+names, registration numbers, measurements, reference codes, free text or before/after values are
+recorded. OTP events use a new `otp` audit category: the migration widens the
+`audit_events` category check constraint, as Stages 7 and 8 did for `cmam` and `sfp`, without
+touching any audit row. There is no DELETE route. Downgrade refuses to run while OTP admissions
+exist, and keeps `otp` allowed if OTP audit history exists.
+
+Deferred: page 1 History, Physical Examination, Routine and Other Medications, Transfer in/out and
+Home Visit sections; all of page 2 (follow-up grid, visit outcomes); Mother's Name and Mother's
+Reg. No. (needs a caregiver relationship type); Region / Woreda / Kebele (no Nigerian mapping
+approved). Open stakeholder decisions are listed in the mapping document and
+[STAGE12_VERIFICATION.md](STAGE12_VERIFICATION.md).
+
+## Stage 13 - OTP follow-up visit recording and correction
+
+Stage 13 records the page 2 follow-up grid of the OTP Treatment and Follow-up Card. Each
+recorded column is one `OtpFollowUpVisit` (`otp_follow_up_visits`), owned by one `OtpAdmission`
+(`otp_admission_id`, `ON DELETE RESTRICT`, many visits per admission). The Patient, Episode,
+enrollment and OTP Site are derived through the admission and not duplicated. The source PDF is
+unchanged; the page 2 field mapping and open decisions are in
+[docs/source_forms/OTP-Follow-up-Stage13-mapping.md](../docs/source_forms/OTP-Follow-up-Stage13-mapping.md).
+
+Only `visit_date` is required. It may not precede the admission date
+(`ComponentEnrollment.enrolled_on`) or be in the future (400 `OTP_VISIT_DATE_INVALID`). All other
+rows are optional: week marker (`week_number`, integer >= 0), bilateral pitting oedema (reuses
+`otp_bilateral_pitting_oedema`), MUAC cm, weight kg, height/length cm, WFH as recorded text,
+diarrhoea/vomiting/fever/cough days, temperature °C (one decimal), respiratory rate per minute,
+dehydrated Y/N, anaemia / palmar pallor **as recorded text** (the form gives no Y/N for that
+row), skin infection Y/N, RUTF test (`otp_rutf_test`: Passed, Failed), action needed Y/N, other
+medication (free text, up to 500 characters), the examiner's name as written on the card, and
+the visit outcome (`otp_visit_outcome`).
+
+The outcome legend is seeded verbatim with deterministic IDs: OK = Continue, A = Absent,
+DF = Defaulter, T = Transfer, RR = Refused referral, C = Cured, NR = Non-responder,
+HV = Home visit, D = Died. Each value's description keeps the source meaning, including
+"Defaulter (Absent for 2 consecutive visits and confirmed by a home visit)", and a provisional
+note. **No outcome has any effect.** Recording Cured, Died, Defaulter, Transfer or any other
+outcome never ends the enrollment, closes the Episode, changes the admission or Patient, or
+touches SFP. There is no 16-week limit, visit cadence, schedule, defaulter detection,
+weight-gain or discharge calculation. The 16 printed columns are a paper layout, so the week
+marker has no upper bound, is not unique, and is not derived from or checked against dates. The
+admission baseline stays on `OtpAdmission`; a user may also record a `week_number = 0` visit, but
+none is created automatically and the two are not cross-checked.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions/{admission_id}/visits` | `otp.visits.create` at the OTP Site |
+| GET | `/api/v1/otp/admissions/{admission_id}/visits` | `otp.visits.read` (paginated, date range) |
+| GET | `/api/v1/otp/visits/{visit_id}` | `otp.visits.read` |
+| PATCH | `/api/v1/otp/visits/{visit_id}` | `otp.visits.read` and `otp.visits.correct` |
+
+The three permissions are granted only to `system_administrator`; admission permissions do not
+imply them. Visibility follows the OTP Site scope and Patient visibility, so an admission or visit
+outside the caller's scope is 404. A new visit requires the `outpatient_care` enrollment to be
+active and its Episode open (409 `OTP_VISIT_ENROLLMENT_ENDED`); corrections of existing visits
+remain allowed after it ends. Corrections need a timezone-aware `expected_updated_at` (stale:
+409 `OTP_VISIT_VERSION_CONFLICT`); the admission link and all linkage fields cannot be changed.
+Audit events `OTP.VISIT_CREATED` and `OTP.VISIT_CORRECTED` (category `otp`) carry only the visit,
+admission, Patient and enrollment IDs and, for corrections, the changed field names. They record
+no date, week, measurement, finding, outcome, name or free text. There is no DELETE route.
+Downgrade refuses to run while any follow-up visit exists.

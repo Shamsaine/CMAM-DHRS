@@ -1,4 +1,4 @@
-"""Cryptographic primitives only. Authentication and token protocols are later stages."""
+"""Application key generation. Authentication primitives live in modules/auth/security.py."""
 
 import secrets
 
