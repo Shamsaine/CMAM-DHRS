@@ -14,7 +14,8 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "category IN ("
-            "'authentication','staff','access','location','reference_data','system','cmam','sfp')",
+            "'authentication','staff','access','location','reference_data','system','cmam','sfp',"
+            "'otp')",
             name="category_valid",
         ),
         CheckConstraint("outcome IN ('success','failure','denied')", name="outcome_valid"),

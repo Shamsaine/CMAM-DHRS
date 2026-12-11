@@ -459,7 +459,7 @@ async def test_stage8_migration_roundtrip_seeds_and_preserves_sfp_audit(world):
         )
         assert len(categories) == 4 and all(value.is_active for value in categories)
         assert "PROVISIONAL" in categories[0].description
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 33
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 39
         admin_permissions = await db.scalar(
             select(func.count())
             .select_from(RolePermission)
@@ -501,4 +501,4 @@ async def test_stage8_migration_roundtrip_seeds_and_preserves_sfp_audit(world):
             )
             == 4
         )
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "6b18c3d9a542"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "b587906074b5"

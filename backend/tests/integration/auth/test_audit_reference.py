@@ -25,6 +25,19 @@ from cmam_dhrs.modules.locations.models import Location
 from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
 from cmam_dhrs.modules.staff.models import StaffProfile
 
+OTP_AND_SFP_SETS = [
+    "otp_admission_route",
+    "otp_admission_type",
+    "otp_bilateral_pitting_oedema",
+    "otp_referral_source",
+    "otp_rutf_test",
+    "otp_visit_outcome",
+    "sex",
+    "sfp_entry_category",
+    "sfp_intervention_type",
+    "sfp_exit_category",
+]
+
 pytestmark = pytest.mark.integration
 REF = "/api/v1/reference-data"
 AUDIT = "/api/v1/audit/events"
@@ -245,6 +258,12 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
     await request(auth_env, administrator, "POST", REF + "/sets/example_list/deactivate")
     remaining_sets = await request(auth_env, headers, "GET", REF + "/sets")
     assert [item["code"] for item in remaining_sets["items"]] == [
+        "otp_admission_route",
+        "otp_admission_type",
+        "otp_bilateral_pitting_oedema",
+        "otp_referral_source",
+        "otp_rutf_test",
+        "otp_visit_outcome",
         "sex",
         "sfp_entry_category",
         "sfp_exit_category",
@@ -429,11 +448,7 @@ async def test_explicit_rollback_removes_business_and_audit(auth_env):
             await db.scalar(
                 select(func.count())
                 .select_from(ReferenceSet)
-                .where(
-                    ReferenceSet.code.notin_(
-                        ["sex", "sfp_entry_category", "sfp_intervention_type", "sfp_exit_category"]
-                    )
-                )
+                .where(ReferenceSet.code.notin_(OTP_AND_SFP_SETS))
             )
             == 0
         )
@@ -664,18 +679,14 @@ async def test_stage5_roundtrip_seed_metadata_and_preserved_prior_data(auth_env,
     await auth_env.migrate()
     async with auth_env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 33
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 39
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
         assert (
             await db.scalar(
                 select(func.count())
                 .select_from(ReferenceSet)
-                .where(
-                    ReferenceSet.code.notin_(
-                        ["sex", "sfp_entry_category", "sfp_intervention_type", "sfp_exit_category"]
-                    )
-                )
+                .where(ReferenceSet.code.notin_(OTP_AND_SFP_SETS))
             )
             == 0
         )

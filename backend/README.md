@@ -1585,3 +1585,115 @@ source-form fields. The [CMAM Training Module 6 handouts](https://sites.pitt.edu
 are a field-mapping source, not approved current Nigerian policy. See
 [STAGE11_VERIFICATION.md](STAGE11_VERIFICATION.md) for migration, test, runtime, and acceptance
 evidence.
+
+## Stage 12 - OTP admission and outpatient care enrollment
+
+Stage 12 admits an existing Patient to the existing `outpatient_care` programme component and
+records the admission section of the OTP Treatment and Follow-up Card. The card is preserved
+unmodified at [docs/source_forms/OTP-Treatment-and-Follow-up.pdf](../docs/source_forms/OTP-Treatment-and-Follow-up.pdf).
+Every page 1 and page 2 label is mapped, implemented or deferred, in
+[docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md](../docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md).
+The card is field-mapping evidence; it uses Ethiopian administrative terms and is not approved
+current Nigerian programme policy.
+
+`OtpAdmission` (`otp_admissions`) belongs to exactly one `ComponentEnrollment`
+(unique `component_enrollment_id`, `ON DELETE RESTRICT`). Patient, Episode, admission date
+(`ComponentEnrollment.enrolled_on`) and OTP Site (`ComponentEnrollment.service_location_id`) are
+derived from the enrollment and not duplicated. Patient name and sex stay on `Patient`. Stored
+source fields: Registration No. (manual, no uniqueness or format), Age (months), distance to the
+house in hours, referral source and referrer name, admission type, admission route, Re-Admission
+(relapse) yes/no, additional information, bilateral pitting oedema grade, MUAC in **cm**, weight
+kg, height/length cm, WFH as recorded text, and the admission-criteria tick boxes. MUAC is not
+converted to mm, WFH is not given a reference standard or calculated, age is not converted to a
+date of birth, and no threshold, SAM/MAM classification or eligibility rule exists.
+
+System-controlled provisional reference sets, seeded with deterministic IDs and source labels:
+`otp_admission_type` (New Case, Relapse, Returned Defaulter), `otp_admission_route` (From
+Routine or Community Health Days, From Stabilisation Centre, Stabilisation Centre Refusal),
+`otp_referral_source` (Community Volunteer, Other (neighbours etc.), Self-referred) and
+`otp_bilateral_pitting_oedema` (+, ++, +++). SFP entry categories are not reused. Admission type
+and route are separate optional fields because the form prints them in one "circle" row
+without saying whether one or two are circled.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions` | `otp.admissions.create` at the OTP Site, plus Patient visibility |
+| GET | `/api/v1/otp/admissions` | `otp.admissions.read` (scoped list, paginated, filters) |
+| GET | `/api/v1/otp/admissions/{admission_id}` | `otp.admissions.read` |
+| PATCH | `/api/v1/otp/admissions/{admission_id}` | `otp.admissions.read` and `otp.admissions.correct` |
+
+The three permissions are initially granted only to `system_administrator`. Creation checks
+create permission at the requested OTP Site and Patient visibility (an invisible Patient is
+404), then, in one caller-owned transaction, reuses the Patient's open CMAM Episode or opens one
+through `CmamService.get_or_open_episode`, starts the `outpatient_care` enrollment through
+`CmamService.start_component_enrollment`, inserts the admission and records the audit event.
+Any failure rolls all of it back. Existing Stage 7 rules apply unchanged: one active
+`outpatient_care` enrollment per Episode (a duplicate returns 409 `CMAM_ACTIVE_ENROLLMENT_EXISTS`),
+no enrollment before the Episode opened, active site and component. An SFP enrollment, an
+inpatient enrollment and the Episode are never ended or closed, and an SFP exit never creates an
+OTP admission.
+
+Corrections require a timezone-aware `expected_updated_at` (stale: 409
+`OTP_ADMISSION_VERSION_CONFLICT`). Patient, enrollment, Episode, OTP Site, admission date and actor
+are not correctable. Audit events `OTP.ADMISSION_CREATED` and `OTP.ADMISSION_CORRECTED` carry only
+the admission, Patient, Episode and enrollment IDs and, for corrections, changed field names. No
+names, registration numbers, measurements, reference codes, free text or before/after values are
+recorded. OTP events use a new `otp` audit category: the migration widens the
+`audit_events` category check constraint, as Stages 7 and 8 did for `cmam` and `sfp`, without
+touching any audit row. There is no DELETE route. Downgrade refuses to run while OTP admissions
+exist, and keeps `otp` allowed if OTP audit history exists.
+
+Deferred: page 1 History, Physical Examination, Routine and Other Medications, Transfer in/out and
+Home Visit sections; all of page 2 (follow-up grid, visit outcomes); Mother's Name and Mother's
+Reg. No. (needs a caregiver relationship type); Region / Woreda / Kebele (no Nigerian mapping
+approved). Open stakeholder decisions are listed in the mapping document and
+[STAGE12_VERIFICATION.md](STAGE12_VERIFICATION.md).
+
+## Stage 13 - OTP follow-up visit recording and correction
+
+Stage 13 records the page 2 follow-up grid of the OTP Treatment and Follow-up Card. Each
+recorded column is one `OtpFollowUpVisit` (`otp_follow_up_visits`), owned by one `OtpAdmission`
+(`otp_admission_id`, `ON DELETE RESTRICT`, many visits per admission). The Patient, Episode,
+enrollment and OTP Site are derived through the admission and not duplicated. The source PDF is
+unchanged; the page 2 field mapping and open decisions are in
+[docs/source_forms/OTP-Follow-up-Stage13-mapping.md](../docs/source_forms/OTP-Follow-up-Stage13-mapping.md).
+
+Only `visit_date` is required. It may not precede the admission date
+(`ComponentEnrollment.enrolled_on`) or be in the future (400 `OTP_VISIT_DATE_INVALID`). All other
+rows are optional: week marker (`week_number`, integer >= 0), bilateral pitting oedema (reuses
+`otp_bilateral_pitting_oedema`), MUAC cm, weight kg, height/length cm, WFH as recorded text,
+diarrhoea/vomiting/fever/cough days, temperature °C (one decimal), respiratory rate per minute,
+dehydrated Y/N, anaemia / palmar pallor **as recorded text** (the form gives no Y/N for that
+row), skin infection Y/N, RUTF test (`otp_rutf_test`: Passed, Failed), action needed Y/N, other
+medication (free text, up to 500 characters), the examiner's name as written on the card, and
+the visit outcome (`otp_visit_outcome`).
+
+The outcome legend is seeded verbatim with deterministic IDs: OK = Continue, A = Absent,
+DF = Defaulter, T = Transfer, RR = Refused referral, C = Cured, NR = Non-responder,
+HV = Home visit, D = Died. Each value's description keeps the source meaning, including
+"Defaulter (Absent for 2 consecutive visits and confirmed by a home visit)", and a provisional
+note. **No outcome has any effect.** Recording Cured, Died, Defaulter, Transfer or any other
+outcome never ends the enrollment, closes the Episode, changes the admission or Patient, or
+touches SFP. There is no 16-week limit, visit cadence, schedule, defaulter detection,
+weight-gain or discharge calculation. The 16 printed columns are a paper layout, so the week
+marker has no upper bound, is not unique, and is not derived from or checked against dates. The
+admission baseline stays on `OtpAdmission`; a user may also record a `week_number = 0` visit, but
+none is created automatically and the two are not cross-checked.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions/{admission_id}/visits` | `otp.visits.create` at the OTP Site |
+| GET | `/api/v1/otp/admissions/{admission_id}/visits` | `otp.visits.read` (paginated, date range) |
+| GET | `/api/v1/otp/visits/{visit_id}` | `otp.visits.read` |
+| PATCH | `/api/v1/otp/visits/{visit_id}` | `otp.visits.read` and `otp.visits.correct` |
+
+The three permissions are granted only to `system_administrator`; admission permissions do not
+imply them. Visibility follows the OTP Site scope and Patient visibility, so an admission or visit
+outside the caller's scope is 404. A new visit requires the `outpatient_care` enrollment to be
+active and its Episode open (409 `OTP_VISIT_ENROLLMENT_ENDED`); corrections of existing visits
+remain allowed after it ends. Corrections need a timezone-aware `expected_updated_at` (stale:
+409 `OTP_VISIT_VERSION_CONFLICT`); the admission link and all linkage fields cannot be changed.
+Audit events `OTP.VISIT_CREATED` and `OTP.VISIT_CORRECTED` (category `otp`) carry only the visit,
+admission, Patient and enrollment IDs and, for corrections, the changed field names. They record
+no date, week, measurement, finding, outcome, name or free text. There is no DELETE route.
+Downgrade refuses to run while any follow-up visit exists.

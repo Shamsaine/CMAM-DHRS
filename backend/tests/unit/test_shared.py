@@ -42,4 +42,6 @@ def test_utc_and_no_premature_schema():
         "sfp_intervention_records",
         "sfp_ration_issues",
         "sfp_exit_records",
+        "otp_admissions",
+        "otp_follow_up_visits",
     }
