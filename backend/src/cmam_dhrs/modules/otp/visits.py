@@ -1,0 +1,296 @@
+from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
+
+from cmam_dhrs.modules.access.service import AccessService
+from cmam_dhrs.modules.audit.events import EventCode
+from cmam_dhrs.modules.audit.service import AuditService
+from cmam_dhrs.modules.cmam.models import ComponentEnrollment, ProgrammeComponent
+from cmam_dhrs.modules.otp.exceptions import otp_error
+from cmam_dhrs.modules.otp.models import OtpAdmission, OtpFollowUpVisit
+from cmam_dhrs.modules.otp.service import COMPONENT_CODE, OtpAdmissionService
+from cmam_dhrs.modules.otp.visit_schemas import (
+    OtpVisitCorrection,
+    OtpVisitCreate,
+    OtpVisitDetail,
+    OtpVisitFilters,
+    OtpVisitPage,
+    OtpVisitView,
+)
+from cmam_dhrs.modules.patients.access import visible_patient_predicate
+from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
+from cmam_dhrs.shared.datetime import utc_now
+from cmam_dhrs.shared.pagination import PaginationParams
+
+READ = "otp.visits.read"
+CREATE = "otp.visits.create"
+CORRECT = "otp.visits.correct"
+# API field -> (model relationship attribute, controlled system reference set).
+VISIT_REFERENCES = {
+    "bilateral_pitting_oedema_code": ("bilateral_pitting_oedema", "otp_bilateral_pitting_oedema"),
+    "rutf_test_code": ("rutf_test", "otp_rutf_test"),
+    "visit_outcome_code": ("visit_outcome", "otp_visit_outcome"),
+}
+PLAIN_FIELDS = (
+    "visit_date",
+    "week_number",
+    "muac_cm",
+    "weight_kg",
+    "height_length_cm",
+    "wfh_as_recorded",
+    "diarrhoea_days",
+    "vomiting_days",
+    "fever_days",
+    "cough_days",
+    "temperature_c",
+    "respiratory_rate_per_min",
+    "dehydrated",
+    "anaemia_palmar_pallor_as_recorded",
+    "skin_infection",
+    "action_needed",
+    "other_medication",
+    "examiner_name",
+)
+
+
+def _choice(value):
+    return {"code": value.code, "label": value.label} if value is not None else None
+
+
+class OtpFollowUpVisitService:
+    """Admission-scoped OTP follow-up observations in the caller-owned request transaction.
+
+    Recording or correcting a visit never changes any enrollment, Episode, admission or Patient,
+    whatever its outcome.
+    """
+
+    def __init__(self, db, settings):
+        self.db = db
+        self.access = AccessService(db, settings)
+        self.audit = AuditService(db)
+        self.admissions = OtpAdmissionService(db, settings)
+
+    async def _reference(self, field, code):
+        if code is None:
+            return None
+        _, set_code = VISIT_REFERENCES[field]
+        value = await self.db.scalar(
+            select(ReferenceValue)
+            .join(ReferenceSet, ReferenceSet.id == ReferenceValue.reference_set_id)
+            .where(
+                ReferenceSet.code == set_code,
+                ReferenceSet.is_system.is_(True),
+                ReferenceSet.is_active.is_(True),
+                ReferenceValue.code == code,
+                ReferenceValue.is_active.is_(True),
+            )
+        )
+        if value is None:
+            raise otp_error(
+                "OTP_REFERENCE_VALUE_INVALID",
+                f"Select an active value from the {set_code} reference set for {field}.",
+                400,
+            )
+        return value
+
+    async def _scope(self, user_id, permission):
+        patient_predicate = await visible_patient_predicate(self.access, user_id)
+        location_predicate = await self.access.scope_filter(
+            user_id, permission, ComponentEnrollment.service_location_id
+        )
+        return patient_predicate, location_predicate, ProgrammeComponent.code == COMPONENT_CODE
+
+    async def _visible_admission(self, user_id, admission_id, permission, *, lock=False):
+        query = self.admissions.record_query().where(
+            OtpAdmission.id == admission_id, *await self._scope(user_id, permission)
+        )
+        if lock:
+            query = query.with_for_update(of=[OtpAdmission, ComponentEnrollment])
+        row = (await self.db.execute(query)).first()
+        if row is None:
+            raise otp_error("OTP_ADMISSION_NOT_FOUND", "OTP admission not found.", 404)
+        return row
+
+    async def _load_visit(self, visit_id):
+        return await self.db.scalar(
+            select(OtpFollowUpVisit)
+            .where(OtpFollowUpVisit.id == visit_id)
+            .options(
+                *(joinedload(getattr(OtpFollowUpVisit, a)) for a, _ in VISIT_REFERENCES.values())
+            )
+            .execution_options(populate_existing=True)
+        )
+
+    async def _visible_visit(self, user_id, visit_id, permission, *, lock=False):
+        query = (
+            self.admissions.record_query()
+            .join(OtpFollowUpVisit, OtpFollowUpVisit.otp_admission_id == OtpAdmission.id)
+            .where(OtpFollowUpVisit.id == visit_id, *await self._scope(user_id, permission))
+        )
+        if lock:
+            query = query.with_for_update(of=OtpFollowUpVisit)
+        row = (await self.db.execute(query)).first()
+        if row is None:
+            raise otp_error("OTP_VISIT_NOT_FOUND", "OTP follow-up visit not found.", 404)
+        return row, await self._load_visit(visit_id)
+
+    @staticmethod
+    def _view(visit):
+        values = {field: getattr(visit, field) for field in PLAIN_FIELDS}
+        values.update(
+            {
+                attribute: _choice(getattr(visit, attribute))
+                for attribute, _ in VISIT_REFERENCES.values()
+            }
+        )
+        return OtpVisitView(
+            id=visit.id,
+            otp_admission_id=visit.otp_admission_id,
+            created_at=visit.created_at,
+            updated_at=visit.updated_at,
+            **values,
+        )
+
+    def _detail(self, admission_row, visit):
+        return OtpVisitDetail(
+            **self._view(visit).model_dump(), admission=self.admissions.to_detail(admission_row)
+        )
+
+    @staticmethod
+    def _validate_date(visit_date, admission_date):
+        if visit_date < admission_date:
+            raise otp_error(
+                "OTP_VISIT_DATE_INVALID", "Visit date cannot precede the OTP admission date.", 400
+            )
+        if visit_date > utc_now().date():
+            raise otp_error(
+                "OTP_VISIT_DATE_INVALID", "A follow-up visit date cannot be in the future.", 400
+            )
+
+    @staticmethod
+    def _details(visit, admission, patient, enrollment, changed_fields=None):
+        # Identifiers only: no date, week, measurement, finding, outcome, name or free text.
+        details = {
+            "otp_follow_up_visit_id": str(visit.id),
+            "otp_admission_id": str(admission.id),
+            "patient_id": str(patient.id),
+            "component_enrollment_id": str(enrollment.id),
+        }
+        if changed_fields is not None:
+            details["changed_fields"] = sorted(changed_fields)
+        return details
+
+    async def create(self, actor, admission_id, body: OtpVisitCreate):
+        async with self.access.scoped_mutation(actor):
+            row = await self._visible_admission(actor.user.id, admission_id, CREATE, lock=True)
+            admission, enrollment, episode, patient, _, location = row
+            await self.access.require(actor.user.id, CREATE, location.id)
+            # Recording safeguard only; no lifecycle rule is added or changed here.
+            if enrollment.ended_on is not None or episode.closed_on is not None:
+                raise otp_error(
+                    "OTP_VISIT_ENROLLMENT_ENDED",
+                    "New follow-up visits require an active OTP (outpatient care) enrollment.",
+                )
+            self._validate_date(body.visit_date, enrollment.enrolled_on)
+            references = {
+                field: await self._reference(field, getattr(body, field))
+                for field in VISIT_REFERENCES
+            }
+            visit = OtpFollowUpVisit(
+                otp_admission_id=admission.id,
+                **body.model_dump(exclude=set(VISIT_REFERENCES)),
+            )
+            for field, value in references.items():
+                setattr(visit, VISIT_REFERENCES[field][0], value)
+            self.db.add(visit)
+            await self.db.flush()
+            await self.audit.record_event(
+                EventCode.OTP_VISIT_CREATED,
+                actor_user_id=actor.user.id,
+                resource_type="otp_follow_up_visit",
+                resource_id=visit.id,
+                location_id=location.id,
+                details=self._details(visit, admission, patient, enrollment),
+            )
+            return self._detail(row, await self._load_visit(visit.id))
+
+    async def list_for_admission(
+        self, actor, admission_id, pagination: PaginationParams, filters: OtpVisitFilters
+    ):
+        async with self.db.begin():
+            admission_row = await self._visible_admission(actor.user.id, admission_id, READ)
+            conditions = [OtpFollowUpVisit.otp_admission_id == admission_id]
+            if filters.visit_date_from is not None:
+                conditions.append(OtpFollowUpVisit.visit_date >= filters.visit_date_from)
+            if filters.visit_date_to is not None:
+                conditions.append(OtpFollowUpVisit.visit_date <= filters.visit_date_to)
+            total = await self.db.scalar(select(func.count(OtpFollowUpVisit.id)).where(*conditions))
+            visits = await self.db.scalars(
+                select(OtpFollowUpVisit)
+                .where(*conditions)
+                .options(
+                    *(
+                        joinedload(getattr(OtpFollowUpVisit, a))
+                        for a, _ in VISIT_REFERENCES.values()
+                    )
+                )
+                .order_by(
+                    OtpFollowUpVisit.visit_date, OtpFollowUpVisit.created_at, OtpFollowUpVisit.id
+                )
+                .offset(pagination.offset)
+                .limit(pagination.page_size)
+            )
+            return OtpVisitPage(
+                items=[self._view(visit) for visit in visits],
+                total=total,
+                admission=self.admissions.to_detail(admission_row),
+                **pagination.model_dump(),
+            )
+
+    async def detail(self, actor, visit_id):
+        async with self.db.begin():
+            row, visit = await self._visible_visit(actor.user.id, visit_id, READ)
+            return self._detail(row, visit)
+
+    async def correct(self, actor, visit_id, body: OtpVisitCorrection):
+        async with self.access.scoped_mutation(actor):
+            row, visit = await self._visible_visit(actor.user.id, visit_id, READ, lock=True)
+            admission, enrollment, _, patient, _, location = row
+            await self.access.require(actor.user.id, CORRECT, location.id)
+            if visit.updated_at != body.expected_updated_at:
+                raise otp_error(
+                    "OTP_VISIT_VERSION_CONFLICT",
+                    "The visit changed after it was read. Reload it before correcting.",
+                )
+            changes = body.model_dump(exclude_unset=True)
+            changes.pop("expected_updated_at")
+            # Historical corrections stay available after the enrollment ends; dates still
+            # cannot precede the admission or be in the future.
+            if "visit_date" in changes:
+                self._validate_date(changes["visit_date"], enrollment.enrolled_on)
+            changed_fields = []
+            for field in VISIT_REFERENCES:
+                if field not in changes:
+                    continue
+                attribute = VISIT_REFERENCES[field][0]
+                value = await self._reference(field, changes.pop(field))
+                current = getattr(visit, attribute)
+                if (current.id if current else None) != (value.id if value else None):
+                    setattr(visit, attribute, value)
+                    changed_fields.append(field)
+            for field, value in changes.items():
+                if getattr(visit, field) != value:
+                    setattr(visit, field, value)
+                    changed_fields.append(field)
+            if not changed_fields:
+                return self._detail(row, visit)
+            visit.updated_at = utc_now()
+            await self.db.flush()
+            await self.audit.record_event(
+                EventCode.OTP_VISIT_CORRECTED,
+                actor_user_id=actor.user.id,
+                resource_type="otp_follow_up_visit",
+                resource_id=visit.id,
+                location_id=location.id,
+                details=self._details(visit, admission, patient, enrollment, changed_fields),
+            )
+            return self._detail(row, await self._load_visit(visit.id))

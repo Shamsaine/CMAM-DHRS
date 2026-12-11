@@ -1,0 +1,376 @@
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
+
+from cmam_dhrs.modules.access.service import AccessService
+from cmam_dhrs.modules.audit.events import EventCode
+from cmam_dhrs.modules.audit.service import AuditService
+from cmam_dhrs.modules.cmam.models import CmamEpisode, ComponentEnrollment, ProgrammeComponent
+from cmam_dhrs.modules.cmam.schemas import LocationView
+from cmam_dhrs.modules.cmam.service import CmamService
+from cmam_dhrs.modules.locations.models import Location
+from cmam_dhrs.modules.otp.exceptions import otp_error
+from cmam_dhrs.modules.otp.models import OtpAdmission
+from cmam_dhrs.modules.otp.schemas import (
+    OtpAdmissionCorrection,
+    OtpAdmissionCreate,
+    OtpAdmissionDetail,
+    OtpAdmissionFilters,
+    OtpAdmissionPage,
+    OtpAdmissionSummary,
+    OtpEnrollmentView,
+    OtpEpisodeView,
+    ReferenceChoice,
+)
+from cmam_dhrs.modules.patients.access import visible_patient_predicate
+from cmam_dhrs.modules.patients.models import Patient
+from cmam_dhrs.modules.patients.schemas import PatientSummary
+from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
+from cmam_dhrs.shared.datetime import utc_now
+from cmam_dhrs.shared.pagination import PaginationParams
+
+READ = "otp.admissions.read"
+CREATE = "otp.admissions.create"
+CORRECT = "otp.admissions.correct"
+COMPONENT_CODE = "outpatient_care"
+# API field -> (model relationship attribute, controlled system reference set).
+REFERENCES = {
+    "referral_source_code": ("referral_source", "otp_referral_source"),
+    "admission_type_code": ("admission_type", "otp_admission_type"),
+    "admission_route_code": ("admission_route", "otp_admission_route"),
+    "bilateral_pitting_oedema_code": ("bilateral_pitting_oedema", "otp_bilateral_pitting_oedema"),
+}
+
+
+def _choice(value):
+    return ReferenceChoice(code=value.code, label=value.label) if value is not None else None
+
+
+class OtpAdmissionService:
+    """OTP admission orchestration; every write joins the caller's RBAC transaction."""
+
+    def __init__(self, db, settings):
+        self.db = db
+        self.access = AccessService(db, settings)
+        self.audit = AuditService(db)
+        self.cmam = CmamService(db)
+
+    async def _reference(self, field, code):
+        if code is None:
+            return None
+        _, set_code = REFERENCES[field]
+        value = await self.db.scalar(
+            select(ReferenceValue)
+            .join(ReferenceSet, ReferenceSet.id == ReferenceValue.reference_set_id)
+            .where(
+                ReferenceSet.code == set_code,
+                ReferenceSet.is_system.is_(True),
+                ReferenceSet.is_active.is_(True),
+                ReferenceValue.code == code,
+                ReferenceValue.is_active.is_(True),
+            )
+        )
+        if value is None:
+            raise otp_error(
+                "OTP_REFERENCE_VALUE_INVALID",
+                f"Select an active value from the {set_code} reference set for {field}.",
+                400,
+            )
+        return value
+
+    async def _visible_patient(self, user_id, patient_id):
+        predicate = await visible_patient_predicate(self.access, user_id)
+        patient = await self.db.scalar(
+            select(Patient)
+            .where(Patient.id == patient_id, predicate)
+            .with_for_update(of=Patient)
+            .execution_options(populate_existing=True)
+        )
+        if patient is None:
+            raise otp_error("PATIENT_NOT_FOUND", "Patient not found.", 404)
+        return patient
+
+    def _record_query(self):
+        return (
+            select(
+                OtpAdmission,
+                ComponentEnrollment,
+                CmamEpisode,
+                Patient,
+                ProgrammeComponent,
+                Location,
+            )
+            .join(
+                ComponentEnrollment, ComponentEnrollment.id == OtpAdmission.component_enrollment_id
+            )
+            .join(CmamEpisode, CmamEpisode.id == ComponentEnrollment.episode_id)
+            .join(Patient, Patient.id == CmamEpisode.patient_id)
+            .join(ProgrammeComponent, ProgrammeComponent.id == ComponentEnrollment.component_id)
+            .join(Location, Location.id == ComponentEnrollment.service_location_id)
+            .options(
+                joinedload(Patient.sex),
+                joinedload(Patient.registration_location),
+                *(joinedload(getattr(OtpAdmission, attr)) for attr, _ in REFERENCES.values()),
+            )
+        )
+
+    def record_query(self):
+        """Loaded OTP admission query for related admission-scoped OTP workflows."""
+        return self._record_query()
+
+    def to_detail(self, row):
+        """Serialize an already scoped and loaded admission row for related OTP workflows."""
+        return self._detail(row)
+
+    @staticmethod
+    def _summary_values(row):
+        admission, enrollment, episode, patient, component, location = row
+        return {
+            "id": admission.id,
+            "otp_registration_number": admission.otp_registration_number,
+            "admission_date": enrollment.enrolled_on,
+            "admission_type": _choice(admission.admission_type),
+            "admission_route": _choice(admission.admission_route),
+            "patient": PatientSummary.model_validate(patient),
+            "episode": OtpEpisodeView(
+                id=episode.id,
+                opened_on=episode.opened_on,
+                closed_on=episode.closed_on,
+                status="closed" if episode.closed_on else "open",
+            ),
+            "component_enrollment": OtpEnrollmentView(
+                id=enrollment.id,
+                component_code=component.code,
+                component_name=component.name,
+                service_location=LocationView.model_validate(location),
+                enrolled_on=enrollment.enrolled_on,
+                ended_on=enrollment.ended_on,
+                status="ended" if enrollment.ended_on else "active",
+            ),
+            "created_at": admission.created_at,
+            "updated_at": admission.updated_at,
+        }
+
+    def _summary(self, row):
+        return OtpAdmissionSummary(**self._summary_values(row))
+
+    def _detail(self, row):
+        admission = row[0]
+        return OtpAdmissionDetail(
+            **self._summary_values(row),
+            age_months=admission.age_months,
+            distance_to_home_hours=admission.distance_to_home_hours,
+            referral_source=_choice(admission.referral_source),
+            referrer_name=admission.referrer_name,
+            readmission_relapse=admission.readmission_relapse,
+            additional_information=admission.additional_information,
+            bilateral_pitting_oedema=_choice(admission.bilateral_pitting_oedema),
+            muac_cm=admission.muac_cm,
+            weight_kg=admission.weight_kg,
+            height_length_cm=admission.height_length_cm,
+            wfh_as_recorded=admission.wfh_as_recorded,
+            admission_criterion_oedema=admission.admission_criterion_oedema,
+            admission_criterion_muac=admission.admission_criterion_muac,
+            admission_criterion_wfh=admission.admission_criterion_wfh,
+            admission_criterion_other=admission.admission_criterion_other,
+        )
+
+    async def _read_predicates(self, user_id):
+        patient_predicate = await visible_patient_predicate(self.access, user_id)
+        location_predicate = await self.access.scope_filter(
+            user_id, READ, ComponentEnrollment.service_location_id
+        )
+        return patient_predicate, location_predicate
+
+    async def _visible_record(self, user_id, admission_id, *, lock=False):
+        patient_predicate, location_predicate = await self._read_predicates(user_id)
+        # Refresh from the database so responses show stored NUMERIC scale, not request input.
+        query = (
+            self._record_query()
+            .where(OtpAdmission.id == admission_id, patient_predicate, location_predicate)
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            query = query.with_for_update(of=OtpAdmission)
+        row = (await self.db.execute(query)).first()
+        if row is None:
+            raise otp_error("OTP_ADMISSION_NOT_FOUND", "OTP admission not found.", 404)
+        return row
+
+    async def create(self, actor, body: OtpAdmissionCreate):
+        async with self.access.scoped_mutation(actor):
+            await self.access.require(actor.user.id, CREATE, body.service_location_id)
+            patient = await self._visible_patient(actor.user.id, body.patient_id)
+            if body.admission_date > utc_now().date():
+                raise otp_error(
+                    "OTP_ADMISSION_DATE_INVALID", "Admission date cannot be in the future.", 400
+                )
+            location = await self.db.scalar(
+                select(Location).where(Location.id == body.service_location_id)
+            )
+            if location is None:
+                raise otp_error("OTP_LOCATION_NOT_FOUND", "OTP Site not found.", 404)
+            if not location.is_active:
+                raise otp_error(
+                    "OTP_LOCATION_INACTIVE", "New OTP admissions require an active OTP Site."
+                )
+            component = await self.db.scalar(
+                select(ProgrammeComponent).where(ProgrammeComponent.code == COMPONENT_CODE)
+            )
+            if component is None or not component.is_active:
+                raise otp_error(
+                    "OTP_COMPONENT_UNAVAILABLE", "Outpatient Care is not currently available."
+                )
+            references = {
+                field: await self._reference(field, getattr(body, field)) for field in REFERENCES
+            }
+
+            # Shared Stage 7 lifecycle: reuse the open Episode or open one, then start the
+            # outpatient_care enrollment. Its rules (one active enrollment per component per
+            # Episode, dates, active location) apply unchanged; other components are untouched.
+            episode = await self.cmam.get_or_open_episode(
+                patient.id, body.admission_date, location.id, actor.user.id
+            )
+            enrollment = await self.cmam.start_component_enrollment(
+                episode.id, COMPONENT_CODE, location.id, body.admission_date, actor.user.id
+            )
+            values = body.model_dump(
+                exclude={"patient_id", "service_location_id", "admission_date", *REFERENCES}
+            )
+            admission = OtpAdmission(component_enrollment_id=enrollment.id, **values)
+            for field, value in references.items():
+                setattr(admission, REFERENCES[field][0], value)
+            self.db.add(admission)
+            try:
+                await self.db.flush()
+            except IntegrityError as exc:
+                constraint = getattr(exc.orig, "constraint_name", None) or getattr(
+                    getattr(exc.orig, "diag", None), "constraint_name", None
+                )
+                if constraint != "uq_otp_admissions_component_enrollment_id":
+                    raise
+                raise otp_error(
+                    "OTP_ADMISSION_EXISTS", "Admission details already exist for this enrollment."
+                ) from exc
+            await self.audit.record_event(
+                EventCode.OTP_ADMISSION_CREATED,
+                actor_user_id=actor.user.id,
+                resource_type="otp_admission",
+                resource_id=admission.id,
+                location_id=location.id,
+                details={
+                    "otp_admission_id": str(admission.id),
+                    "patient_id": str(patient.id),
+                    "episode_id": str(episode.id),
+                    "component_enrollment_id": str(enrollment.id),
+                },
+            )
+            # Already authorized above; reload refreshed so responses show stored NUMERIC scale.
+            row = (
+                await self.db.execute(
+                    self._record_query()
+                    .where(OtpAdmission.id == admission.id)
+                    .execution_options(populate_existing=True)
+                )
+            ).first()
+            return self._detail(row)
+
+    async def list(self, actor, pagination: PaginationParams, filters: OtpAdmissionFilters):
+        async with self.db.begin():
+            patient_predicate, location_predicate = await self._read_predicates(actor.user.id)
+            conditions = [patient_predicate, location_predicate]
+            if filters.patient_id is not None:
+                conditions.append(CmamEpisode.patient_id == filters.patient_id)
+            if filters.component_enrollment_id is not None:
+                conditions.append(
+                    OtpAdmission.component_enrollment_id == filters.component_enrollment_id
+                )
+            if filters.otp_registration_number is not None:
+                conditions.append(
+                    OtpAdmission.otp_registration_number == filters.otp_registration_number.strip()
+                )
+            if filters.admission_type_code is not None:
+                value = await self._reference("admission_type_code", filters.admission_type_code)
+                conditions.append(OtpAdmission.admission_type_id == value.id)
+            if filters.service_location_id is not None:
+                conditions.append(
+                    ComponentEnrollment.service_location_id == filters.service_location_id
+                )
+            if filters.admission_date_from is not None:
+                conditions.append(ComponentEnrollment.enrolled_on >= filters.admission_date_from)
+            if filters.admission_date_to is not None:
+                conditions.append(ComponentEnrollment.enrolled_on <= filters.admission_date_to)
+            total = await self.db.scalar(
+                select(func.count(OtpAdmission.id))
+                .join(
+                    ComponentEnrollment,
+                    ComponentEnrollment.id == OtpAdmission.component_enrollment_id,
+                )
+                .join(CmamEpisode, CmamEpisode.id == ComponentEnrollment.episode_id)
+                .join(Patient, Patient.id == CmamEpisode.patient_id)
+                .where(*conditions)
+            )
+            rows = (
+                await self.db.execute(
+                    self._record_query()
+                    .where(*conditions)
+                    .order_by(ComponentEnrollment.enrolled_on.desc(), OtpAdmission.id.desc())
+                    .offset(pagination.offset)
+                    .limit(pagination.page_size)
+                )
+            ).all()
+            return OtpAdmissionPage(
+                items=[self._summary(row) for row in rows],
+                total=total,
+                **pagination.model_dump(),
+            )
+
+    async def detail(self, actor, admission_id):
+        async with self.db.begin():
+            return self._detail(await self._visible_record(actor.user.id, admission_id))
+
+    async def correct(self, actor, admission_id, body: OtpAdmissionCorrection):
+        async with self.access.scoped_mutation(actor):
+            row = await self._visible_record(actor.user.id, admission_id, lock=True)
+            admission, enrollment, episode, patient, _, location = row
+            await self.access.require(actor.user.id, CORRECT, location.id)
+            if admission.updated_at != body.expected_updated_at:
+                raise otp_error(
+                    "OTP_ADMISSION_VERSION_CONFLICT",
+                    "The OTP admission changed after it was read. Reload it before correcting.",
+                )
+            changes = body.model_dump(exclude_unset=True)
+            changes.pop("expected_updated_at")
+            changed_fields = []
+            for field in REFERENCES:
+                if field not in changes:
+                    continue
+                attribute = REFERENCES[field][0]
+                value = await self._reference(field, changes.pop(field))
+                current = getattr(admission, attribute)
+                if (current.id if current else None) != (value.id if value else None):
+                    setattr(admission, attribute, value)
+                    changed_fields.append(field)
+            for field, value in changes.items():
+                if getattr(admission, field) != value:
+                    setattr(admission, field, value)
+                    changed_fields.append(field)
+            if not changed_fields:
+                return self._detail(row)
+            admission.updated_at = utc_now()
+            await self.db.flush()
+            await self.audit.record_event(
+                EventCode.OTP_ADMISSION_CORRECTED,
+                actor_user_id=actor.user.id,
+                resource_type="otp_admission",
+                resource_id=admission.id,
+                location_id=location.id,
+                details={
+                    "otp_admission_id": str(admission.id),
+                    "patient_id": str(patient.id),
+                    "episode_id": str(episode.id),
+                    "component_enrollment_id": str(enrollment.id),
+                    "changed_fields": sorted(changed_fields),
+                },
+            )
+            return self._detail(await self._visible_record(actor.user.id, admission.id))
