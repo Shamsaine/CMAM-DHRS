@@ -31,15 +31,20 @@ WfhAsRecorded = _text(50)
 CriterionOther = _text(200)
 AgeMonths = Annotated[int, Field(ge=0, strict=True)]
 Hours = Annotated[Decimal, Field(ge=0, max_digits=5, decimal_places=2)]
-MuacCm = Annotated[Decimal, Field(ge=0, max_digits=5, decimal_places=2)]
+MuacMm = Annotated[int, Field(ge=0, strict=True)]
+WfhValue = Annotated[Decimal, Field(max_digits=7, decimal_places=3)]
+WfhStandard = Literal["who_z_score", "nchs_percent_median"]
+FormVersion = Literal["et_otp_treatment_followup_card", "ng_fmoh_2010_annex6_otp_card"]
 WeightKg = Annotated[Decimal, Field(ge=0, max_digits=7, decimal_places=3)]
 HeightLengthCm = Annotated[Decimal, Field(ge=0, max_digits=7, decimal_places=2)]
-DECIMAL_FIELDS = ("distance_to_home_hours", "muac_cm", "weight_kg", "height_length_cm")
+DECIMAL_FIELDS = ("distance_to_home_hours", "weight_kg", "height_length_cm", "wfh_value")
 REFERENCE_FIELDS = (
     "referral_source_code",
     "admission_type_code",
     "admission_route_code",
     "bilateral_pitting_oedema_code",
+    "entry_category_code",
+    "entry_subtype_code",
 )
 CRITERION_FLAGS = (
     "admission_criterion_oedema",
@@ -86,20 +91,52 @@ class OtpAdmissionFields(StrictOtpInput):
     readmission_relapse: bool | None = None
     additional_information: AdditionalInformation | None = None
     bilateral_pitting_oedema_code: ReferenceCode | None = None
-    muac_cm: MuacCm | None = None
+    muac_mm: MuacMm | None = None
     weight_kg: WeightKg | None = None
     height_length_cm: HeightLengthCm | None = None
     wfh_as_recorded: WfhAsRecorded | None = None
+    wfh_value: WfhValue | None = None
+    wfh_reference_standard: WfhStandard | None = None
     admission_criterion_oedema: bool = False
     admission_criterion_muac: bool = False
     admission_criterion_wfh: bool = False
     admission_criterion_other: CriterionOther | None = None
+    card_readmission: bool | None = None
+    card_relapse: bool | None = None
+    card_defaulter: bool | None = None
+    entry_category_code: ReferenceCode | None = None
+    entry_subtype_code: ReferenceCode | None = None
+    community_health_worker_name: PersonName | None = None
+
+
+def check_wfh_pair(model, *, partial):
+    """SFP pattern: a WFH value needs its reference standard; NCHS % median is non-negative."""
+    if partial:
+        if ("wfh_value" in model.model_fields_set) != (
+            "wfh_reference_standard" in model.model_fields_set
+        ):
+            raise ValueError("wfh_value and wfh_reference_standard are corrected together")
+    if (model.wfh_value is None) != (model.wfh_reference_standard is None):
+        raise ValueError("wfh_value and wfh_reference_standard must be given together")
+    if (
+        model.wfh_reference_standard == "nchs_percent_median"
+        and model.wfh_value is not None
+        and model.wfh_value < 0
+    ):
+        raise ValueError("An NCHS percentage of the median cannot be negative")
 
 
 class OtpAdmissionCreate(OtpAdmissionFields):
     patient_id: UUID
     service_location_id: UUID
     admission_date: date
+    # Defaults to the current Nigerian card; the legacy version is refused by the service.
+    form_version: FormVersion = "ng_fmoh_2010_annex6_otp_card"
+
+    @model_validator(mode="after")
+    def wfh_pair(self):
+        check_wfh_pair(self, partial=False)
+        return self
 
 
 class OtpAdmissionCorrection(OtpAdmissionFields):
@@ -122,6 +159,7 @@ class OtpAdmissionCorrection(OtpAdmissionFields):
         for field in CRITERION_FLAGS:
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
+        check_wfh_pair(self, partial=True)
         return self
 
 
@@ -133,6 +171,7 @@ class OtpAdmissionFilters(BaseModel):
     service_location_id: UUID | None = None
     admission_date_from: date | None = None
     admission_date_to: date | None = None
+    form_version: FormVersion | None = None
 
     @model_validator(mode="after")
     def date_range_ordered(self):
@@ -169,6 +208,7 @@ class OtpEnrollmentView(BaseModel):
 
 class OtpAdmissionSummary(BaseModel):
     id: UUID
+    form_version: FormVersion
     otp_registration_number: str | None
     admission_date: date
     admission_type: ReferenceChoice | None
@@ -188,14 +228,22 @@ class OtpAdmissionDetail(OtpAdmissionSummary):
     readmission_relapse: bool | None
     additional_information: str | None
     bilateral_pitting_oedema: ReferenceChoice | None
-    muac_cm: Decimal | None
+    muac_mm: int | None
     weight_kg: Decimal | None
     height_length_cm: Decimal | None
     wfh_as_recorded: str | None
+    wfh_value: Decimal | None
+    wfh_reference_standard: WfhStandard | None
     admission_criterion_oedema: bool
     admission_criterion_muac: bool
     admission_criterion_wfh: bool
     admission_criterion_other: str | None
+    card_readmission: bool | None
+    card_relapse: bool | None
+    card_defaulter: bool | None
+    entry_category: ReferenceChoice | None
+    entry_subtype: ReferenceChoice | None
+    community_health_worker_name: str | None
 
 
 class OtpAdmissionPage(Page[OtpAdmissionSummary]):

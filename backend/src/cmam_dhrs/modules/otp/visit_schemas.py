@@ -7,19 +7,23 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from cmam_dhrs.modules.otp.schemas import (
     HeightLengthCm,
-    MuacCm,
+    MuacMm,
     OtpAdmissionDetail,
     ReferenceChoice,
     ReferenceCode,
     WeightKg,
     WfhAsRecorded,
+    WfhStandard,
+    WfhValue,
     _text,
+    check_wfh_pair,
 )
 from cmam_dhrs.shared.pagination import Page
 
 NonNegativeInt = Annotated[int, Field(ge=0, strict=True)]
+PositiveInt = Annotated[int, Field(ge=1, strict=True)]
 TemperatureC = Annotated[Decimal, Field(ge=0, max_digits=4, decimal_places=1)]
-VISIT_DECIMAL_FIELDS = ("muac_cm", "weight_kg", "height_length_cm", "temperature_c")
+VISIT_DECIMAL_FIELDS = ("weight_kg", "height_length_cm", "temperature_c", "wfh_value")
 VISIT_REFERENCE_FIELDS = ("bilateral_pitting_oedema_code", "rutf_test_code", "visit_outcome_code")
 
 
@@ -51,13 +55,19 @@ class StrictVisitInput(BaseModel):
 
 
 class OtpVisitFields(StrictVisitInput):
-    # Paper column label (ADM = 0, then 1, 2, ...): optional, unbounded, not derived or unique.
+    # Legacy (Ethiopian) column label (ADM = 0, then 1, 2, ...).
     week_number: NonNegativeInt | None = None
+    # Nigerian column label (Visits: ADM = 1, then 2 ... 12): optional, unbounded, not unique.
+    visit_number: PositiveInt | None = None
     bilateral_pitting_oedema_code: ReferenceCode | None = None
-    muac_cm: MuacCm | None = None
+    muac_mm: MuacMm | None = None
     weight_kg: WeightKg | None = None
+    weight_loss: bool | None = None
+    no_weight_change: bool | None = None
     height_length_cm: HeightLengthCm | None = None
     wfh_as_recorded: WfhAsRecorded | None = None
+    wfh_value: WfhValue | None = None
+    wfh_reference_standard: WfhStandard | None = None
     diarrhoea_days: NonNegativeInt | None = None
     vomiting_days: NonNegativeInt | None = None
     fever_days: NonNegativeInt | None = None
@@ -66,16 +76,26 @@ class OtpVisitFields(StrictVisitInput):
     respiratory_rate_per_min: NonNegativeInt | None = None
     dehydrated: bool | None = None
     anaemia_palmar_pallor_as_recorded: _text(50) | None = None
+    palmar_pallor_anaemia: bool | None = None
     skin_infection: bool | None = None
+    superficial_infection: bool | None = None
     rutf_test_code: ReferenceCode | None = None
     action_needed: bool | None = None
     other_medication: _text(500) | None = None
+    action_medication_required: bool | None = None
+    action_medication_details: _text(500) | None = None
+    rutf_sachets_dispensed: NonNegativeInt | None = None
     examiner_name: _text(200) | None = None
     visit_outcome_code: ReferenceCode | None = None
 
 
 class OtpVisitCreate(OtpVisitFields):
     visit_date: date
+
+    @model_validator(mode="after")
+    def wfh_pair(self):
+        check_wfh_pair(self, partial=False)
+        return self
 
 
 class OtpVisitCorrection(OtpVisitFields):
@@ -95,6 +115,7 @@ class OtpVisitCorrection(OtpVisitFields):
             raise ValueError("At least one visit field must be corrected")
         if "visit_date" in self.model_fields_set and self.visit_date is None:
             raise ValueError("visit_date cannot be null")
+        check_wfh_pair(self, partial=True)
         return self
 
 
@@ -116,13 +137,19 @@ class OtpVisitFilters(BaseModel):
 class OtpVisitView(BaseModel):
     id: UUID
     otp_admission_id: UUID
+    form_version: str
     visit_date: date
     week_number: int | None
+    visit_number: int | None
     bilateral_pitting_oedema: ReferenceChoice | None
-    muac_cm: Decimal | None
+    muac_mm: int | None
     weight_kg: Decimal | None
+    weight_loss: bool | None
+    no_weight_change: bool | None
     height_length_cm: Decimal | None
     wfh_as_recorded: str | None
+    wfh_value: Decimal | None
+    wfh_reference_standard: WfhStandard | None
     diarrhoea_days: int | None
     vomiting_days: int | None
     fever_days: int | None
@@ -131,10 +158,15 @@ class OtpVisitView(BaseModel):
     respiratory_rate_per_min: int | None
     dehydrated: bool | None
     anaemia_palmar_pallor_as_recorded: str | None
+    palmar_pallor_anaemia: bool | None
     skin_infection: bool | None
+    superficial_infection: bool | None
     rutf_test: ReferenceChoice | None
     action_needed: bool | None
     other_medication: str | None
+    action_medication_required: bool | None
+    action_medication_details: str | None
+    rutf_sachets_dispensed: int | None
     examiner_name: str | None
     visit_outcome: ReferenceChoice | None
     created_at: datetime

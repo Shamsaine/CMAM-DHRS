@@ -6,7 +6,10 @@ from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.cmam.models import ComponentEnrollment, ProgrammeComponent
 from cmam_dhrs.modules.otp.exceptions import otp_error
+from cmam_dhrs.modules.otp.forms import VISIT_ONLY_ON, VISIT_REFERENCES, reject_other_version_fields
 from cmam_dhrs.modules.otp.models import OtpAdmission, OtpFollowUpVisit
+from cmam_dhrs.modules.otp.references import choice as _choice
+from cmam_dhrs.modules.otp.references import resolve_reference
 from cmam_dhrs.modules.otp.service import COMPONENT_CODE, OtpAdmissionService
 from cmam_dhrs.modules.otp.visit_schemas import (
     OtpVisitCorrection,
@@ -17,26 +20,25 @@ from cmam_dhrs.modules.otp.visit_schemas import (
     OtpVisitView,
 )
 from cmam_dhrs.modules.patients.access import visible_patient_predicate
-from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
 from cmam_dhrs.shared.datetime import utc_now
 from cmam_dhrs.shared.pagination import PaginationParams
 
 READ = "otp.visits.read"
 CREATE = "otp.visits.create"
 CORRECT = "otp.visits.correct"
-# API field -> (model relationship attribute, controlled system reference set).
-VISIT_REFERENCES = {
-    "bilateral_pitting_oedema_code": ("bilateral_pitting_oedema", "otp_bilateral_pitting_oedema"),
-    "rutf_test_code": ("rutf_test", "otp_rutf_test"),
-    "visit_outcome_code": ("visit_outcome", "otp_visit_outcome"),
-}
+# VISIT_REFERENCES (forms.py): API field -> (model relationship, reference set per form version).
 PLAIN_FIELDS = (
     "visit_date",
     "week_number",
-    "muac_cm",
+    "visit_number",
+    "muac_mm",
     "weight_kg",
+    "weight_loss",
+    "no_weight_change",
     "height_length_cm",
     "wfh_as_recorded",
+    "wfh_value",
+    "wfh_reference_standard",
     "diarrhoea_days",
     "vomiting_days",
     "fever_days",
@@ -45,15 +47,16 @@ PLAIN_FIELDS = (
     "respiratory_rate_per_min",
     "dehydrated",
     "anaemia_palmar_pallor_as_recorded",
+    "palmar_pallor_anaemia",
     "skin_infection",
+    "superficial_infection",
     "action_needed",
     "other_medication",
+    "action_medication_required",
+    "action_medication_details",
+    "rutf_sachets_dispensed",
     "examiner_name",
 )
-
-
-def _choice(value):
-    return {"code": value.code, "label": value.label} if value is not None else None
 
 
 class OtpFollowUpVisitService:
@@ -69,28 +72,11 @@ class OtpFollowUpVisitService:
         self.audit = AuditService(db)
         self.admissions = OtpAdmissionService(db, settings)
 
-    async def _reference(self, field, code):
-        if code is None:
-            return None
-        _, set_code = VISIT_REFERENCES[field]
-        value = await self.db.scalar(
-            select(ReferenceValue)
-            .join(ReferenceSet, ReferenceSet.id == ReferenceValue.reference_set_id)
-            .where(
-                ReferenceSet.code == set_code,
-                ReferenceSet.is_system.is_(True),
-                ReferenceSet.is_active.is_(True),
-                ReferenceValue.code == code,
-                ReferenceValue.is_active.is_(True),
-            )
+    async def _reference(self, field, code, form_version):
+        """Visits use the value lists of their admission's form version (they inherit it)."""
+        return await resolve_reference(
+            self.db, field, code, VISIT_REFERENCES[field][1].get(form_version), form_version
         )
-        if value is None:
-            raise otp_error(
-                "OTP_REFERENCE_VALUE_INVALID",
-                f"Select an active value from the {set_code} reference set for {field}.",
-                400,
-            )
-        return value
 
     async def _scope(self, user_id, permission):
         patient_predicate = await visible_patient_predicate(self.access, user_id)
@@ -109,6 +95,14 @@ class OtpFollowUpVisitService:
         if row is None:
             raise otp_error("OTP_ADMISSION_NOT_FOUND", "OTP admission not found.", 404)
         return row
+
+    async def visible_admission(self, user_id, admission_id, permission, *, lock=False):
+        """Scoped, loaded admission row for other admission-scoped OTP records (Stage 14)."""
+        return await self._visible_admission(user_id, admission_id, permission, lock=lock)
+
+    async def scope(self, user_id, permission):
+        """Patient, location and OTP-component predicates for a permission."""
+        return await self._scope(user_id, permission)
 
     async def _load_visit(self, visit_id):
         return await self.db.scalar(
@@ -134,7 +128,7 @@ class OtpFollowUpVisitService:
         return row, await self._load_visit(visit_id)
 
     @staticmethod
-    def _view(visit):
+    def _view(visit, form_version):
         values = {field: getattr(visit, field) for field in PLAIN_FIELDS}
         values.update(
             {
@@ -145,6 +139,7 @@ class OtpFollowUpVisitService:
         return OtpVisitView(
             id=visit.id,
             otp_admission_id=visit.otp_admission_id,
+            form_version=form_version,
             created_at=visit.created_at,
             updated_at=visit.updated_at,
             **values,
@@ -152,7 +147,8 @@ class OtpFollowUpVisitService:
 
     def _detail(self, admission_row, visit):
         return OtpVisitDetail(
-            **self._view(visit).model_dump(), admission=self.admissions.to_detail(admission_row)
+            **self._view(visit, admission_row[0].form_version).model_dump(),
+            admission=self.admissions.to_detail(admission_row),
         )
 
     @staticmethod
@@ -191,8 +187,11 @@ class OtpFollowUpVisitService:
                     "New follow-up visits require an active OTP (outpatient care) enrollment.",
                 )
             self._validate_date(body.visit_date, enrollment.enrolled_on)
+            reject_other_version_fields(
+                admission.form_version, body.model_dump(exclude_unset=True), VISIT_ONLY_ON
+            )
             references = {
-                field: await self._reference(field, getattr(body, field))
+                field: await self._reference(field, getattr(body, field), admission.form_version)
                 for field in VISIT_REFERENCES
             }
             visit = OtpFollowUpVisit(
@@ -240,7 +239,7 @@ class OtpFollowUpVisitService:
                 .limit(pagination.page_size)
             )
             return OtpVisitPage(
-                items=[self._view(visit) for visit in visits],
+                items=[self._view(visit, admission_row[0].form_version) for visit in visits],
                 total=total,
                 admission=self.admissions.to_detail(admission_row),
                 **pagination.model_dump(),
@@ -267,12 +266,14 @@ class OtpFollowUpVisitService:
             # cannot precede the admission or be in the future.
             if "visit_date" in changes:
                 self._validate_date(changes["visit_date"], enrollment.enrolled_on)
+            # Corrections keep the admission's form version and its value lists (legacy too).
+            reject_other_version_fields(admission.form_version, changes, VISIT_ONLY_ON)
             changed_fields = []
             for field in VISIT_REFERENCES:
                 if field not in changes:
                     continue
                 attribute = VISIT_REFERENCES[field][0]
-                value = await self._reference(field, changes.pop(field))
+                value = await self._reference(field, changes.pop(field), admission.form_version)
                 current = getattr(visit, attribute)
                 if (current.id if current else None) != (value.id if value else None):
                     setattr(visit, attribute, value)

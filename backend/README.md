@@ -1697,3 +1697,221 @@ Audit events `OTP.VISIT_CREATED` and `OTP.VISIT_CORRECTED` (category `otp`) carr
 admission, Patient and enrollment IDs and, for corrections, the changed field names. They record
 no date, week, measurement, finding, outcome, name or free text. There is no DELETE route.
 Downgrade refuses to run while any follow-up visit exists.
+
+## Stage 14 - Nigerian source alignment
+
+Stage 14 aligns OTP with Nigerian sources. The authoritative source is the FMoH *National
+Operational Guidelines for CMAM* (2010), whose Annex 6 is the Nigerian OTP card. The sources and
+their checksums are indexed in
+[docs/source_forms/README.md](../docs/source_forms/README.md). The card mapping is
+[docs/source_forms/NG-OTP-Card-Annex6-mapping.md](../docs/source_forms/NG-OTP-Card-Annex6-mapping.md),
+and every open clinical or programme question is in
+[docs/decisions/clinical-decision-register.md](../docs/decisions/clinical-decision-register.md).
+The Ethiopian card is kept only as a frozen legacy version, so existing records stay readable and
+correctable.
+
+### BREAKING: OTP MUAC is whole millimetres
+
+`muac_cm` (decimal string) is **removed** from every OTP admission and visit request and response.
+It is replaced by `muac_mm`, a strict JSON integer ≥ 0 (decision register D3, as SFP already
+does). Clients must send `"muac_mm": 114`, not `"muac_cm": "11.4"`. A string or a fractional
+number is rejected with 422.
+
+The migration converts existing values exactly (`muac_mm = muac_cm × 10`). If any stored value is
+not a whole number of millimetres, the upgrade fails and lists the affected row IDs, never the
+values; correct those rows first. The conversion writes no audit events. A downgrade restores
+`muac_cm = muac_mm / 10`.
+
+### Form versions
+
+Every OTP admission has a `form_version`:
+
+| Version | Status |
+|---|---|
+| `ng_fmoh_2010_annex6_otp_card` | Current; the default for new admissions |
+| `et_otp_treatment_followup_card` | Legacy and frozen. All admissions that existed before Stage 14 were backfilled to it. Creating a new one is refused: 409 `OTP_FORM_VERSION_RETIRED` |
+
+Visits, assessments and treatment records inherit their admission's version. Fields and value
+lists are validated against that version:
+
+- A field that exists only on the other card is refused: 400 `OTP_FIELD_NOT_ON_FORM_VERSION`.
+- A code from the other card's value list is refused: 400 `OTP_REFERENCE_VALUE_INVALID`.
+
+Legacy records keep their Ethiopian value lists for corrections. Assessments and treatment records
+exist only for Nigerian admissions: 409 `OTP_FORM_VERSION_UNSUPPORTED`. The admission list can be
+filtered by `form_version`.
+
+### Nigerian admission fields
+
+- **Referral source** uses `ng_otp_referral_source`: Community, Self-referral, From other centre,
+  From inpatient.
+- **Card ticks:** `card_readmission`, `card_relapse` and `card_defaulter` are stored as ticked and
+  are never derived.
+- **Entry category** (Table 4.2) is separate from the ticks:
+  - `entry_category_code` takes `new_case` or `old_case`.
+  - `entry_subtype_code` takes a sub-type. `new_admission` and `relapse` are new cases;
+    `from_stabilisation_care`, `transfer_from_other_otp` and `returned_defaulter` are old cases.
+  - A mismatched pair is refused: 400 `OTP_ENTRY_CATEGORY_MISMATCH`. Neither value is derived
+    from the other.
+- **Oedema** uses `ng_otp_oedema_grade` (+, ++, +++).
+- **Weight-for-height:** `wfh_value` with `wfh_reference_standard`, as in SFP; both must be given
+  together. `wfh_as_recorded` is kept.
+- **Community health worker:** `community_health_worker_name`.
+- **Caregiver** identity stays linked through the Patient and is not copied onto the admission.
+
+The legacy-only admission fields are: referrer name, admission type, admission route,
+readmission/relapse, additional information and admission criterion "other".
+
+### Nigerian follow-up fields
+
+- `visit_number` (≥ 1; ADM = 1; unbounded and not unique)
+- `muac_mm`, `wfh_value` and `wfh_reference_standard`
+- Weight loss and no change in weight (Y/N)
+- Palmar pallor / anaemia (Y/N) and superficial infection (Y/N)
+- RUTF test, using `ng_otp_rutf_test`: Good, Poor, Refused
+- Action / medication required (Y/N), with details of up to 500 characters
+- RUTF sachets dispensed (integer ≥ 0)
+- Examiner initials (in `examiner_name`)
+- Outcome, using `ng_otp_visit_outcome`, which keeps the card letters as labels: A = Absent,
+  D = Defaulter, T = Transfer to inpatient, R = Refused inpatient care, X = Died, R = Recovered,
+  NR = Non-recovered. The card uses "R" twice; the codes are distinct.
+
+**No outcome has any lifecycle effect.**
+
+### Admission assessment (one per admission)
+
+`otp_admission_assessments` records page 1 of the card: history, physical examination,
+immunisation, and HIV/TB. It is one-to-one with the admission (`OTP_ASSESSMENT_EXISTS` if a second
+is attempted). Every field is optional, and the coded fields use the 14 `ng_otp_*` value lists in
+the mapping. Nothing is scored or derived.
+
+- Creating an assessment needs an active enrollment (409 `OTP_ASSESSMENT_ENROLLMENT_ENDED`).
+- Corrections remain allowed after the enrollment ends. They use `expected_updated_at`
+  (`OTP_ASSESSMENT_VERSION_CONFLICT`).
+
+### Treatment records (many per admission)
+
+`otp_treatment_records` stores one row per medicine, vaccination or HIV/TB treatment written on
+the card:
+
+- Medication codes (`ng_otp_treatment_medication`): amoxicillin, other antibiotic, ACT,
+  vitamin A, albendazole, mebendazole, measles vaccination, cotrimoxazole prophylaxis, ART,
+  TB therapy, other.
+- Optional timing (`ng_otp_treatment_timing`).
+- The date given. It cannot precede the admission or be in the future
+  (`OTP_TREATMENT_DATE_INVALID`).
+- The dosage as written.
+- A drug name, which is required for `other` and refused otherwise.
+- An optional link to a follow-up visit of the same admission (`OTP_TREATMENT_VISIT_INVALID`).
+
+**Recording only:** no dose is calculated or checked, and nothing is scheduled.
+
+### HIV status
+
+These fields need `otp.hiv_status.read` **at the admission's site** to be read or written:
+
+- The HIV test date and result, `on_art` and `on_cotrimoxazole_prophylaxis` on the assessment.
+- Treatment records for ART and cotrimoxazole prophylaxis.
+
+Without that permission:
+
+- The assessment response **omits** those keys (they are not sent as null) and carries
+  `hiv_status_visible: false`.
+- Treatment lists leave the HIV-sensitive records out, and reading one by ID returns 404, exactly
+  as for a missing record.
+- Writing an HIV field, including clearing it to null, returns 403 `OTP_HIV_STATUS_FORBIDDEN`.
+
+HIV values never appear in audit metadata, logs or error messages. Audit `changed_fields` leaves
+out HIV field names. The permission is granted to `system_administrator` only (decision register
+O6).
+
+### Endpoints added
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions/{admission_id}/assessment` | `otp.assessments.create` (+ `otp.hiv_status.read` for HIV fields) |
+| GET | `/api/v1/otp/admissions/{admission_id}/assessment` | `otp.assessments.read` |
+| PATCH | `/api/v1/otp/admissions/{admission_id}/assessment` | `otp.assessments.read` and `otp.assessments.correct` |
+| POST | `/api/v1/otp/admissions/{admission_id}/treatments` | `otp.treatments.create` |
+| GET | `/api/v1/otp/admissions/{admission_id}/treatments` | `otp.treatments.read` (paginated; `given_on_from`, `given_on_to`, `medication_code`) |
+| GET | `/api/v1/otp/treatments/{treatment_id}` | `otp.treatments.read` |
+| PATCH | `/api/v1/otp/treatments/{treatment_id}` | `otp.treatments.read` and `otp.treatments.correct` |
+| | `/api/v1/clinical-rule-sets/...` | see [docs/clinical-rules.md](../docs/clinical-rules.md) |
+
+- **Scope:** OTP Site scope and Patient visibility apply as for visits. Out of scope returns 404.
+- **Audit:** `OTP.ASSESSMENT_CREATED/CORRECTED` and `OTP.TREATMENT_CREATED/CORRECTED` (category
+  `otp`) carry identifiers and changed field names only.
+- **No DELETE route** exists.
+
+### Clinical rule sets
+
+`clinical_rule_sets` and `clinical_rule_values` hold versioned clinical reference values with
+citations. Governance:
+
+- Statuses are draft, provisional, approved and retired.
+- Approved sets and values are immutable.
+- One set per family is in force.
+- Approval needs a separate permission.
+- Nothing is hard-deleted.
+
+Each value has a `rule_key` (unique in its set), a `component_code` (`outpatient_care`,
+`inpatient_care`, `supplementary_feeding`, or null for all components), an optional `population`,
+a typed JSON `value` and a required `source_reference`. Values are read, edited and approved by
+`rule_key`.
+
+`ng_fmoh_cmam_2010` is seeded as PROVISIONAL with 53 values from the 2010 guideline, including all
+38 keys the Stage 14 brief lists. **Nothing reads them**, and a test fails if code outside the module imports it. The full design, API and
+seed list are in [docs/clinical-rules.md](../docs/clinical-rules.md).
+
+### Permissions and migration
+
+New permissions, granted only to `system_administrator`:
+
+- `otp.assessments.read/create/correct`
+- `otp.treatments.read/create/correct`
+- `otp.hiv_status.read`
+- `clinical_rules.read/manage/approve` (global)
+
+There are now 49 permissions in total.
+
+Migration `5e7c2a91d4f3` (parent `b587906074b5`) does the following:
+
+- Widens the audit category check with `clinical_rules`.
+- Backfills `form_version`.
+- Converts MUAC.
+- Adds the Nigerian columns and checks, and the two OTP tables and two rule tables.
+- Seeds 22 `ng_otp_*` value lists (80 values), 10 permissions and the rule set. All seeds use
+  deterministic IDs, are repeat-safe and refuse conflicting data.
+
+The downgrade refuses to run while any of these exist:
+
+- a Nigerian-card admission, assessment or treatment;
+- a visit with Nigerian-card fields;
+- a MUAC value too large for the legacy column;
+- a rule set other than the seed, a changed seed, or clinical-rule audit history.
+
+Otherwise it restores the Stage 13 schema and data exactly.
+
+### Reusing form versioning for SFP
+
+SFP has no form version today, and Stage 14 does not change SFP. When the Nigerian TSFP card
+arrives, SFP can reuse the same pattern without changing the OTP code:
+
+1. Add a `form_version` column to `sfp_admissions`, backfilled to a legacy version code.
+2. Declare the version constants and the field maps (fields that exist on only one card, and
+   field to reference-set per version) in an SFP `forms.py`, shaped like
+   `cmam_dhrs.modules.otp.forms`.
+3. Validate with the same helpers: refuse fields from the other card, resolve codes against the
+   record's own version, and refuse creates on a retired version.
+4. Seed the TSFP value lists as new reference sets, and SFP rule values as a rule set, or as
+   values with `component_code = supplementary_feeding`. The rule tables need no schema change
+   for this; a test creates such a value.
+
+### Deferred workflow inventory (updated for Stages 15-17)
+
+| Stage | Workflow |
+|---|---|
+| 15 | OTP exit and discharge records; ending OTP enrollments and closing CMAM episodes; readmission, relapse and returned-defaulter lifecycle, including the meaning of the card's "Readmission" tick. Visit outcomes recorded in Stage 14 have no lifecycle effect until then. |
+| 16 | Referral and transfer, transfer in and out, refusal of transfer, missing patients. |
+| 17 | Applying clinical rules: classification, admission and discharge criteria, absentee, defaulter and non-recovered detection, home-visit records and triggers, alerts and advisory warnings, RUTF ration calculation, dose checks, visit cadence. Import of the WHO 2006 weight-for-height tables (Annex 14) and z-score calculation. |
+| Not scheduled | Inpatient and stabilisation care (O9); SFP alignment with Nigerian sources and TSFP forms (O10); simplified approaches (O21); a community health worker register and a physical address (O5, O20); RUTF inventory and supply; tally sheets and reporting; new operational roles; offline synchronisation; frontend and PWA. |

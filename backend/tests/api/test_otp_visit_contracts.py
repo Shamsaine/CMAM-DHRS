@@ -64,7 +64,7 @@ def test_visit_table_belongs_to_admission_without_duplicated_linkage():
             "next_visit_date",
             "is_final",
             "weight_gain",
-            "muac_mm",
+            "muac_cm",
         }
         & columns
     )
@@ -104,7 +104,9 @@ def test_requests_reject_linkage_and_only_require_visit_date():
         {"week_number": "1"},
         {"temperature_c": "nan"},
         {"temperature_c": "37.55"},
-        {"muac_cm": "-1"},
+        {"muac_mm": -1},
+        {"muac_mm": "117"},
+        {"muac_cm": "11.7"},
         {"anaemia_palmar_pallor_as_recorded": False},
     ):
         with pytest.raises(ValidationError):

@@ -1,5 +1,4 @@
 import hashlib
-from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -38,12 +37,19 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
             response = await client.request(method, url, json={} if method != "get" else None)
             assert response.status_code == 401
             assert response.headers["cache-control"] == "no-store"
-    # Stage 13 adds the follow-up visit routes; nothing else is under /otp/.
+    # Stage 13 adds the follow-up visit routes and Stage 14 the assessment and treatment
+    # routes; nothing else is under /otp/.
     visit_routes = {"/api/v1/otp/admissions/{admission_id}/visits", "/api/v1/otp/visits/{visit_id}"}
+    stage14_routes = {
+        "/api/v1/otp/admissions/{admission_id}/assessment",
+        "/api/v1/otp/admissions/{admission_id}/treatments",
+        "/api/v1/otp/treatments/{treatment_id}",
+    }
     assert not [
         path
         for path in schema["paths"]
-        if path.startswith("/api/v1/otp/") and path not in set(routes) | visit_routes
+        if path.startswith("/api/v1/otp/")
+        and path not in set(routes) | visit_routes | stage14_routes
     ]
     list_parameters = {
         p["name"] for p in schema["paths"]["/api/v1/otp/admissions"]["get"]["parameters"]
@@ -67,13 +73,22 @@ def test_otp_admission_table_is_enrollment_owned_without_identity_duplication():
             "region",
             "woreda",
             "kebele",
-            "muac_mm",
-            "wfh_reference_standard",
-            "entry_category_id",
+            "muac_cm",
         }
         & columns
     )
-    assert {"component_enrollment_id", "muac_cm", "wfh_as_recorded", "age_months"} <= columns
+    # Stage 14: MUAC in whole millimetres; WFH value + standard and the Nigerian entry
+    # category are recorded as on the Nigerian card (never derived).
+    assert {
+        "component_enrollment_id",
+        "form_version",
+        "muac_mm",
+        "wfh_as_recorded",
+        "wfh_value",
+        "wfh_reference_standard",
+        "entry_category_id",
+        "age_months",
+    } <= columns
     unique = [
         {column.name for column in constraint.columns}
         for constraint in OtpAdmission.__table__.constraints
@@ -103,7 +118,6 @@ def test_requests_reject_linkage_lifecycle_and_derived_fields():
         "ended_on",
         "status",
         "sfp_registration_number",
-        "entry_category_code",
     }
     assert not forbidden & set(OtpAdmissionCreate.model_fields)
     assert not (forbidden | {"patient_id", "service_location_id", "admission_date"}) & set(
@@ -119,13 +133,22 @@ def test_measurements_keep_source_units_and_are_not_derived():
         patient_id=uuid4(),
         service_location_id=uuid4(),
         admission_date="2025-03-03",
-        muac_cm="11.5",
+        muac_mm=115,
         wfh_as_recorded="70%",
     )
-    assert body.muac_cm == Decimal("11.5")
+    assert body.muac_mm == 115
+    assert body.form_version == "ng_fmoh_2010_annex6_otp_card"
     assert body.wfh_as_recorded == "70%"
     assert body.admission_criterion_muac is False
-    for invalid in ({"muac_cm": "115.123"}, {"weight_kg": "nan"}, {"age_months": "12"}):
+    for invalid in (
+        {"muac_mm": "115"},
+        {"muac_mm": 11.5},
+        {"muac_mm": -1},
+        {"muac_cm": "11.5"},
+        {"weight_kg": "nan"},
+        {"age_months": "12"},
+        {"wfh_value": "-2.5"},
+    ):
         with pytest.raises(ValidationError):
             OtpAdmissionCreate(
                 patient_id=uuid4(),

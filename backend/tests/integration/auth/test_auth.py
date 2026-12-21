@@ -457,6 +457,10 @@ async def test_migration_downgrade_upgrade_and_indexes(auth_env):
             "sfp_exit_records",
             "otp_admissions",
             "otp_follow_up_visits",
+            "otp_admission_assessments",
+            "otp_treatment_records",
+            "clinical_rule_sets",
+            "clinical_rule_values",
         }
         indexes = await connection.run_sync(
             lambda c: inspect(c).get_indexes("auth_sessions", schema=auth_env.schema)

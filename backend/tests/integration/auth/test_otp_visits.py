@@ -8,7 +8,13 @@ import pytest
 from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import Session
 from test_locations import login
-from test_otp_admissions import OTP, OTP_PERMISSIONS, admit, allow_otp
+from test_otp_admissions import (  # noqa: F401 - legacy_otp_writes is an autouse fixture
+    OTP,
+    OTP_PERMISSIONS,
+    admit,
+    allow_otp,
+    legacy_otp_writes,
+)
 from test_sfp import CREATE_READ as SFP_CREATE_READ
 from test_sfp import SFP, admission_body, allow_sfp, patient
 
@@ -41,7 +47,6 @@ RUTF = {"passed": "Passed", "failed": "Failed"}
 # Distinctive values that must never reach audit metadata.
 SENSITIVE = (
     "2025-03-17",
-    "11.7",
     "7.480",
     "71.90",
     "-2.9 Z",
@@ -64,7 +69,7 @@ def visit_body(**changes):
         "visit_date": "2025-03-17",
         "week_number": 2,
         "bilateral_pitting_oedema_code": "plus",
-        "muac_cm": "11.7",
+        "muac_mm": 117,
         "weight_kg": "7.480",
         "height_length_cm": "71.90",
         "wfh_as_recorded": "-2.9 Z",
@@ -110,7 +115,7 @@ def assert_minimal(details):
     assert not {
         "visit_date",
         "week_number",
-        "muac_cm",
+        "muac_mm",
         "weight_kg",
         "temperature_c",
         "examiner_name",
@@ -129,8 +134,9 @@ async def test_create_list_detail_and_minimal_audit(world):
     assert created["otp_admission_id"] == admission["id"]
     assert created["visit_date"] == "2025-03-17" and created["week_number"] == 2
     assert created["bilateral_pitting_oedema"] == {"code": "plus", "label": "+"}
-    assert (created["muac_cm"], created["weight_kg"], created["height_length_cm"]) == (
-        "11.70",
+    assert created["form_version"] == "et_otp_treatment_followup_card"
+    assert (created["muac_mm"], created["weight_kg"], created["height_length_cm"]) == (
+        117,
         "7.480",
         "71.90",
     )
@@ -149,7 +155,7 @@ async def test_create_list_detail_and_minimal_audit(world):
 
     minimal = (await record(w, admission["id"], body={"visit_date": "2025-03-10"})).json()
     assert minimal["week_number"] is None and minimal["visit_outcome"] is None
-    assert minimal["muac_cm"] is None and minimal["anaemia_palmar_pallor_as_recorded"] is None
+    assert minimal["muac_mm"] is None and minimal["anaemia_palmar_pallor_as_recorded"] is None
 
     listed = await w.env.client.get(visits_url(admission["id"]), headers=w.worker_headers)
     assert listed.status_code == 200, listed.text
@@ -226,7 +232,8 @@ async def test_validation_and_protected_inputs(world):
         ({"week_number": -1}, 422, None),
         ({"week_number": 1.5}, 422, None),
         ({"week_number": "2"}, 422, None),
-        ({"muac_cm": "-0.1"}, 422, None),
+        ({"muac_mm": -1}, 422, None),
+        ({"muac_mm": "117"}, 422, None),
         ({"weight_kg": "NaN"}, 422, None),
         ({"temperature_c": "Infinity"}, 422, None),
         ({"temperature_c": "37.25"}, 422, None),
@@ -411,7 +418,7 @@ async def test_correction_is_optimistic_protected_and_minimally_audited(world):
             "expected_updated_at": created["updated_at"],
             "visit_outcome_code": "absent",
             "rutf_test_code": None,
-            "muac_cm": "11.9",
+            "muac_mm": 119,
             "temperature_c": "37.8",  # unchanged: not reported as changed
             "week_number": 3,
             "other_medication": None,
@@ -421,7 +428,7 @@ async def test_correction_is_optimistic_protected_and_minimally_audited(world):
     assert corrected.status_code == 200, corrected.text
     result = corrected.json()
     assert result["visit_outcome"]["code"] == "absent" and result["rutf_test"] is None
-    assert result["muac_cm"] == "11.90" and result["week_number"] == 3
+    assert result["muac_mm"] == 119 and result["week_number"] == 3
     assert result["other_medication"] is None and result["visit_date"] == "2025-03-18"
     assert result["otp_admission_id"] == created["otp_admission_id"]
     assert result["updated_at"] != created["updated_at"]
@@ -490,7 +497,7 @@ async def test_correction_is_optimistic_protected_and_minimally_audited(world):
         )
         assert len(events) == 1 and events[0].category == "otp"
         assert events[0].details["changed_fields"] == [
-            "muac_cm",
+            "muac_mm",
             "other_medication",
             "rutf_test_code",
             "visit_date",
@@ -601,8 +608,11 @@ async def test_stage13_migration_seeds_roundtrip_and_refuses_destructive_downgra
             assert all(
                 "pending current programme validation" in v.description for v in values.values()
             )
+        # Stage 14 adds a Nigerian "defaulter" code in another set, so scope to this set.
         defaulter = await db.scalar(
-            select(ReferenceValue.description).where(ReferenceValue.code == "defaulter")
+            select(ReferenceValue.description)
+            .join(ReferenceSet, ReferenceSet.id == ReferenceValue.reference_set_id)
+            .where(ReferenceSet.code == "otp_visit_outcome", ReferenceValue.code == "defaulter")
         )
         assert (
             "Defaulter (Absent for 2 consecutive visits and confirmed by a home visit)" in defaulter
@@ -651,7 +661,11 @@ async def test_stage13_migration_seeds_roundtrip_and_refuses_destructive_downgra
     await w.env.migrate("d4229f3cb64a", downgrade=True)
     async with w.env.database.session_factory() as db, db.begin():
         assert not await db.scalar(text("SELECT to_regclass('otp_follow_up_visits')"))
-        assert await db.get(OtpAdmission, UUID(admission["id"])) is not None
+        # Raw SQL: the current OtpAdmission model has Stage 14 columns this schema lacks.
+        assert await db.scalar(
+            text("SELECT count(*) FROM otp_admissions WHERE id = CAST(:id AS UUID)"),
+            {"id": admission["id"]},
+        )
         assert not await db.scalar(
             select(func.count()).select_from(Permission).where(Permission.code.like("otp.visits.%"))
         )
@@ -662,7 +676,7 @@ async def test_stage13_migration_seeds_roundtrip_and_refuses_destructive_downgra
         )
     await w.env.migrate()
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "b587906074b5"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "5e7c2a91d4f3"
 
     # With real visit history the downgrade refuses rather than dropping it.
     await allow_otp(w, permissions=ALL, code="otp_visit_again")
@@ -670,7 +684,7 @@ async def test_stage13_migration_seeds_roundtrip_and_refuses_destructive_downgra
     with pytest.raises(RuntimeError, match="Stage 13 downgrade refused"):
         await w.env.migrate("d4229f3cb64a", downgrade=True)
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "b587906074b5"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "5e7c2a91d4f3"
         assert await db.scalar(select(func.count()).select_from(OtpFollowUpVisit)) == 1
 
     async with w.env.database.engine.begin() as connection:

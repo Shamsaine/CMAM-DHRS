@@ -26,6 +26,7 @@ pytest_plugins = ("test_locations",)
 OTP = "/api/v1/otp/admissions"
 OTP_PERMISSIONS = ["otp.admissions.read", "otp.admissions.create", "otp.admissions.correct"]
 OTP_CREATE_READ = ["patients.read", "otp.admissions.create", "otp.admissions.read"]
+LEGACY = "et_otp_treatment_followup_card"
 REFERENCE_SETS = {
     "otp_admission_type": {"new_case", "relapse", "returned_defaulter"},
     "otp_admission_route": {
@@ -41,7 +42,6 @@ SENSITIVE = (
     "OTP-REG-7731",
     "Volunteer Halima",
     "Lives beyond the river",
-    "11.4",
     "7.250",
     "71.30",
     "-3.4 Z",
@@ -51,6 +51,17 @@ SENSITIVE = (
     "plus_plus",
     "from_stabilisation_centre",
 )
+
+
+@pytest.fixture(autouse=True)
+def legacy_otp_writes(monkeypatch):
+    """Stage 14: these Stage 12/13 tests exercise the frozen legacy (Ethiopian) card version.
+
+    Production refuses new legacy admissions (OTP_FORM_VERSION_RETIRED). Here the retired set is
+    emptied so legacy records can be created as if they pre-dated Stage 14; every other rule
+    (legacy value lists, legacy-only fields, corrections) runs unchanged.
+    """
+    monkeypatch.setattr("cmam_dhrs.modules.otp.service.RETIRED", frozenset())
 
 
 async def allow_otp(world, *, user=None, node="af", permissions=None, code="otp_worker"):
@@ -65,6 +76,7 @@ async def allow_otp(world, *, user=None, node="af", permissions=None, code="otp_
 
 def otp_body(world, patient_ref, **changes):
     body = {
+        "form_version": LEGACY,
         "patient_id": patient_ref,
         "service_location_id": world.nodes["af"]["id"],
         "admission_date": "2025-03-03",
@@ -78,7 +90,7 @@ def otp_body(world, patient_ref, **changes):
         "readmission_relapse": False,
         "additional_information": "Lives beyond the river",
         "bilateral_pitting_oedema_code": "plus_plus",
-        "muac_cm": "11.4",
+        "muac_mm": 114,
         "weight_kg": "7.250",
         "height_length_cm": "71.30",
         "wfh_as_recorded": "-3.4 Z",
@@ -107,7 +119,7 @@ def assert_minimal(details):
         "otp_registration_number",
         "referrer_name",
         "additional_information",
-        "muac_cm",
+        "muac_mm",
         "weight_kg",
         "height_length_cm",
         "wfh_as_recorded",
@@ -139,7 +151,8 @@ async def test_create_list_detail_reuses_episode_and_leaves_sfp_untouched(world)
     assert created["admission_type"] == {"code": "new_case", "label": "New Case"}
     assert created["admission_route"]["label"] == "From Stabilisation Centre"
     assert created["bilateral_pitting_oedema"] == {"code": "plus_plus", "label": "++"}
-    assert created["muac_cm"] == "11.40"
+    assert created["form_version"] == LEGACY
+    assert created["muac_mm"] == 114
     assert created["weight_kg"] == "7.250"
     assert created["height_length_cm"] == "71.30"
     assert created["wfh_as_recorded"] == "-3.4 Z"
@@ -157,7 +170,7 @@ async def test_create_list_detail_reuses_episode_and_leaves_sfp_untouched(world)
     listed = await w.env.client.get(OTP, headers=w.worker_headers)
     assert listed.status_code == 200 and listed.json()["total"] == 1
     item = listed.json()["items"][0]
-    assert item["id"] == created["id"] and "muac_cm" not in item
+    assert item["id"] == created["id"] and "muac_mm" not in item
     filtered = await w.env.client.get(
         OTP,
         headers=w.worker_headers,
@@ -196,12 +209,15 @@ async def test_create_list_detail_reuses_episode_and_leaves_sfp_untouched(world)
         assert len(events) == 1 and events[0].actor_user_id == w.worker.id
         assert events[0].location_id == UUID(w.nodes["af"]["id"])
         assert events[0].category == "otp"
+        # Stage 14 adds the (non-sensitive) form version to the identifiers.
         assert set(events[0].details) == {
             "otp_admission_id",
             "patient_id",
             "episode_id",
             "component_enrollment_id",
+            "form_version",
         }
+        assert events[0].details["form_version"] == LEGACY
         assert_minimal(events[0].details)
 
 
@@ -230,7 +246,9 @@ async def test_optional_fields_validation_and_protected_inputs(world):
         ({"admission_route_code": "new_case"}, 400),
         ({"referral_source_code": "plus"}, 400),
         ({"bilateral_pitting_oedema_code": "+"}, 400),
-        ({"muac_cm": "-0.1"}, 422),
+        ({"muac_mm": -1}, 422),
+        ({"muac_mm": "114"}, 422),
+        ({"muac_mm": 11.4}, 422),
         ({"weight_kg": "NaN"}, 422),
         ({"height_length_cm": "Infinity"}, 422),
         ({"distance_to_home_hours": "-1"}, 422),
@@ -365,7 +383,7 @@ async def test_correction_is_optimistic_protected_and_minimally_audited(world):
             "expected_updated_at": created["updated_at"],
             "admission_type_code": "relapse",
             "admission_route_code": None,
-            "muac_cm": "11.6",
+            "muac_mm": 116,
             "readmission_relapse": True,
             "additional_information": None,
         },
@@ -374,7 +392,7 @@ async def test_correction_is_optimistic_protected_and_minimally_audited(world):
     result = corrected.json()
     assert result["admission_type"]["code"] == "relapse"
     assert result["admission_route"] is None
-    assert result["muac_cm"] == "11.60"
+    assert result["muac_mm"] == 116
     assert result["readmission_relapse"] is True
     assert result["additional_information"] is None
     assert result["component_enrollment"]["id"] == created["component_enrollment"]["id"]
@@ -437,11 +455,11 @@ async def test_correction_is_optimistic_protected_and_minimally_audited(world):
             "additional_information",
             "admission_route_code",
             "admission_type_code",
-            "muac_cm",
+            "muac_mm",
             "readmission_relapse",
         ]
         assert_minimal(events[0].details)
-        for value in ('"relapse"', "11.6"):
+        for value in ('"relapse"', "116"):
             assert value not in json.dumps(events[0].details)
 
 
@@ -631,7 +649,7 @@ async def test_stage12_migration_seeds_roundtrip_and_refuses_destructive_downgra
         )
     await w.env.migrate()
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "b587906074b5"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "5e7c2a91d4f3"
         assert await db.get(SfpAdmission, UUID(sfp.json()["id"])) is not None
 
     # With real OTP history the downgrade refuses rather than dropping it.
@@ -640,7 +658,7 @@ async def test_stage12_migration_seeds_roundtrip_and_refuses_destructive_downgra
     with pytest.raises(RuntimeError, match="Stage 12 downgrade refused"):
         await w.env.migrate("6b18c3d9a542", downgrade=True)
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "b587906074b5"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "5e7c2a91d4f3"
         assert await db.scalar(select(func.count()).select_from(OtpAdmission)) == 1
 
     async with w.env.database.engine.begin() as connection:

@@ -26,6 +26,28 @@ from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
 from cmam_dhrs.modules.staff.models import StaffProfile
 
 OTP_AND_SFP_SETS = [
+    "ng_otp_appetite",
+    "ng_otp_conjunctivae_palmar_coloration",
+    "ng_otp_consciousness",
+    "ng_otp_dehydration",
+    "ng_otp_ears",
+    "ng_otp_entry_category",
+    "ng_otp_entry_subtype",
+    "ng_otp_extremities",
+    "ng_otp_eyes",
+    "ng_otp_hiv_test_result",
+    "ng_otp_lymph_nodes",
+    "ng_otp_mouth",
+    "ng_otp_oedema_grade",
+    "ng_otp_paracheck",
+    "ng_otp_referral_source",
+    "ng_otp_respiration_rate_band",
+    "ng_otp_rutf_test",
+    "ng_otp_skin_changes",
+    "ng_otp_stools_per_day",
+    "ng_otp_treatment_medication",
+    "ng_otp_treatment_timing",
+    "ng_otp_visit_outcome",
     "otp_admission_route",
     "otp_admission_type",
     "otp_bilateral_pitting_oedema",
@@ -256,8 +278,32 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
         )
     )["total"] == 2
     await request(auth_env, administrator, "POST", REF + "/sets/example_list/deactivate")
-    remaining_sets = await request(auth_env, headers, "GET", REF + "/sets")
+    remaining_sets = await request(
+        auth_env, headers, "GET", REF + "/sets", params={"page_size": 100}
+    )
     assert [item["code"] for item in remaining_sets["items"]] == [
+        "ng_otp_appetite",
+        "ng_otp_conjunctivae_palmar_coloration",
+        "ng_otp_consciousness",
+        "ng_otp_dehydration",
+        "ng_otp_ears",
+        "ng_otp_entry_category",
+        "ng_otp_entry_subtype",
+        "ng_otp_extremities",
+        "ng_otp_eyes",
+        "ng_otp_hiv_test_result",
+        "ng_otp_lymph_nodes",
+        "ng_otp_mouth",
+        "ng_otp_oedema_grade",
+        "ng_otp_paracheck",
+        "ng_otp_referral_source",
+        "ng_otp_respiration_rate_band",
+        "ng_otp_rutf_test",
+        "ng_otp_skin_changes",
+        "ng_otp_stools_per_day",
+        "ng_otp_treatment_medication",
+        "ng_otp_treatment_timing",
+        "ng_otp_visit_outcome",
         "otp_admission_route",
         "otp_admission_type",
         "otp_bilateral_pitting_oedema",
@@ -679,7 +725,7 @@ async def test_stage5_roundtrip_seed_metadata_and_preserved_prior_data(auth_env,
     await auth_env.migrate()
     async with auth_env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 39
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 49
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
         assert (

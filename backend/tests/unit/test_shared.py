@@ -44,4 +44,8 @@ def test_utc_and_no_premature_schema():
         "sfp_exit_records",
         "otp_admissions",
         "otp_follow_up_visits",
+        "otp_admission_assessments",
+        "otp_treatment_records",
+        "clinical_rule_sets",
+        "clinical_rule_values",
     }

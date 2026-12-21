@@ -15,7 +15,7 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "category IN ("
             "'authentication','staff','access','location','reference_data','system','cmam','sfp',"
-            "'otp')",
+            "'otp','clinical_rules')",
             name="category_valid",
         ),
         CheckConstraint("outcome IN ('success','failure','denied')", name="outcome_valid"),

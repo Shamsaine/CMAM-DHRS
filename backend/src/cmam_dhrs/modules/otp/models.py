@@ -19,7 +19,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cmam_dhrs.db.base import Base
 from cmam_dhrs.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from cmam_dhrs.modules.otp.forms import FORM_VERSIONS, NIGERIAN
 from cmam_dhrs.modules.reference_data.models import ReferenceValue
+
+WFH_STANDARDS = ("who_z_score", "nchs_percent_median")
 
 
 def _finite_nonnegative(column):
@@ -33,16 +36,58 @@ def _nonblank(column):
     return f"{column} IS NULL OR length(btrim({column})) > 0"
 
 
+def _bounded_text(column, maximum):
+    return f"{column} IS NULL OR (length(btrim({column})) > 0 AND length({column}) <= {maximum})"
+
+
+def _nonnegative(column):
+    return f"{column} IS NULL OR {column} >= 0"
+
+
+def _in(column, values):
+    return f"{column} IN ({','.join(repr(value) for value in values)})"
+
+
+def _wfh_checks():
+    """WFH value + reference standard, as in SFP (Stage 8): stored, never calculated."""
+    return (
+        CheckConstraint(
+            "wfh_value IS NULL OR (wfh_value != 'NaN'::numeric "
+            "AND wfh_value < 'Infinity'::numeric AND wfh_value > '-Infinity'::numeric)",
+            name="wfh_finite",
+        ),
+        CheckConstraint(
+            "(wfh_value IS NULL) = (wfh_reference_standard IS NULL)", name="wfh_pair_consistent"
+        ),
+        CheckConstraint(
+            "wfh_reference_standard IS NULL OR " + _in("wfh_reference_standard", WFH_STANDARDS),
+            name="wfh_standard_valid",
+        ),
+        CheckConstraint(
+            "wfh_reference_standard IS NULL OR wfh_reference_standard != "
+            "'nchs_percent_median' OR wfh_value >= 0",
+            name="wfh_nchs_nonnegative",
+        ),
+    )
+
+
+def _reference_fk():
+    return mapped_column(ForeignKey("reference_values.id", ondelete="RESTRICT"))
+
+
 class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """OTP Treatment Card admission details owned by one outpatient_care ComponentEnrollment.
+    """OTP card admission details owned by one outpatient_care ComponentEnrollment.
 
     Patient, Episode, admission date and OTP Site are derived from the enrollment and are not
-    duplicated here. See docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md.
+    duplicated. ``form_version`` records the source card the admission was captured on and
+    decides which fields and value lists apply. See docs/source_forms/NG-OTP-Card-Annex6-mapping.md
+    (Nigerian, current) and OTP-Treatment-and-Follow-up-mapping.md (Ethiopian, legacy).
     """
 
     __tablename__ = "otp_admissions"
     __table_args__ = (
         UniqueConstraint("component_enrollment_id"),
+        CheckConstraint(_in("form_version", FORM_VERSIONS), name="form_version_valid"),
         CheckConstraint(_nonblank("otp_registration_number"), name="registration_number_nonblank"),
         CheckConstraint("age_months IS NULL OR age_months >= 0", name="age_months_nonnegative"),
         CheckConstraint(_finite_nonnegative("distance_to_home_hours"), name="distance_valid"),
@@ -52,11 +97,13 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "AND length(additional_information) <= 2000)",
             name="additional_information_valid",
         ),
-        CheckConstraint(_finite_nonnegative("muac_cm"), name="muac_valid"),
+        CheckConstraint(_nonnegative("muac_mm"), name="muac_nonnegative"),
         CheckConstraint(_finite_nonnegative("weight_kg"), name="weight_valid"),
         CheckConstraint(_finite_nonnegative("height_length_cm"), name="height_length_valid"),
         CheckConstraint(_nonblank("wfh_as_recorded"), name="wfh_as_recorded_nonblank"),
         CheckConstraint(_nonblank("admission_criterion_other"), name="criterion_other_nonblank"),
+        CheckConstraint(_nonblank("community_health_worker_name"), name="chw_name_nonblank"),
+        *_wfh_checks(),
         Index(
             "ix_otp_admissions_registration_number",
             "otp_registration_number",
@@ -66,37 +113,35 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_otp_admissions_admission_route", "admission_route_id"),
         Index("ix_otp_admissions_referral_source", "referral_source_id"),
         Index("ix_otp_admissions_oedema", "bilateral_pitting_oedema_id"),
+        Index("ix_otp_admissions_form_version", "form_version"),
+        Index("ix_otp_admissions_entry_category", "entry_category_id"),
+        Index("ix_otp_admissions_entry_subtype", "entry_subtype_id"),
     )
 
     component_enrollment_id: Mapped[UUID] = mapped_column(
         ForeignKey("component_enrollments.id", ondelete="RESTRICT"), nullable=False
     )
-    # Manually recorded; no generation rule or uniqueness scope is established by the form.
+    form_version: Mapped[str] = mapped_column(String(64), nullable=False, default=NIGERIAN)
+    # Manually recorded; generation and uniqueness are open decisions (register O12).
     otp_registration_number: Mapped[str | None] = mapped_column(String(100))
     # "Age (months)" as recorded; no date of birth is inferred and no age is calculated.
     age_months: Mapped[int | None]
     distance_to_home_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
-    referral_source_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
+    referral_source_id: Mapped[UUID | None] = _reference_fk()
     referrer_name: Mapped[str | None] = mapped_column(String(200))
-    admission_type_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
-    admission_route_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
+    admission_type_id: Mapped[UUID | None] = _reference_fk()
+    admission_route_id: Mapped[UUID | None] = _reference_fk()
     readmission_relapse: Mapped[bool | None] = mapped_column(Boolean)
     additional_information: Mapped[str | None] = mapped_column(Text)
-    bilateral_pitting_oedema_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
-    # Source unit is centimetres; deliberately not converted to the SFP millimetre convention.
-    muac_cm: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    bilateral_pitting_oedema_id: Mapped[UUID | None] = _reference_fk()
+    # Canonical whole millimetres in every component (decision register D3).
+    muac_mm: Mapped[int | None]
     weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
     height_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
-    # The form does not define the WFH representation, so the written value is kept verbatim.
+    # Kept for legacy records and anything written on the card that is not a number.
     wfh_as_recorded: Mapped[str | None] = mapped_column(String(50))
+    wfh_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
+    wfh_reference_standard: Mapped[str | None] = mapped_column(String(32))
     admission_criterion_oedema: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -107,6 +152,15 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     admission_criterion_other: Mapped[str | None] = mapped_column(String(200))
+    # Nigerian card tick boxes, stored as ticked; never derived from or into the entry category.
+    card_readmission: Mapped[bool | None] = mapped_column(Boolean)
+    card_relapse: Mapped[bool | None] = mapped_column(Boolean)
+    card_defaulter: Mapped[bool | None] = mapped_column(Boolean)
+    # Table 4.2 (2010, p.36) entry category (new/old) and sub-type.
+    entry_category_id: Mapped[UUID | None] = _reference_fk()
+    entry_subtype_id: Mapped[UUID | None] = _reference_fk()
+    # Card footer; no volunteer register exists yet (decision register O5).
+    community_health_worker_name: Mapped[str | None] = mapped_column(String(200))
 
     referral_source: Mapped[ReferenceValue | None] = relationship(
         foreign_keys=[referral_source_id], lazy="raise"
@@ -120,23 +174,29 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     bilateral_pitting_oedema: Mapped[ReferenceValue | None] = relationship(
         foreign_keys=[bilateral_pitting_oedema_id], lazy="raise"
     )
+    entry_category: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[entry_category_id], lazy="raise"
+    )
+    entry_subtype: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[entry_subtype_id], lazy="raise"
+    )
     follow_up_visits: Mapped[list[OtpFollowUpVisit]] = relationship(
         back_populates="admission", lazy="raise"
     )
 
 
 class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """One recorded column of the OTP follow-up card (page 2) for one OTP admission.
+    """One recorded column of the OTP follow-up card for one OTP admission.
 
     Observations only: no field or outcome triggers any lifecycle, clinical or stock effect. The
-    week marker is the paper column label, not a schedule. See
-    docs/source_forms/OTP-Follow-up-Stage13-mapping.md.
+    visit inherits its admission's form version, which decides the valid fields and value lists.
     """
 
     __tablename__ = "otp_follow_up_visits"
     __table_args__ = (
         CheckConstraint("week_number IS NULL OR week_number >= 0", name="week_nonnegative"),
-        CheckConstraint(_finite_nonnegative("muac_cm"), name="muac_valid"),
+        CheckConstraint("visit_number IS NULL OR visit_number >= 1", name="visit_number_valid"),
+        CheckConstraint(_nonnegative("muac_mm"), name="muac_nonnegative"),
         CheckConstraint(_finite_nonnegative("weight_kg"), name="weight_valid"),
         CheckConstraint(_finite_nonnegative("height_length_cm"), name="height_length_valid"),
         CheckConstraint(_nonblank("wfh_as_recorded"), name="wfh_as_recorded_nonblank"),
@@ -161,6 +221,11 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="other_medication_valid",
         ),
         CheckConstraint(_nonblank("examiner_name"), name="examiner_name_nonblank"),
+        CheckConstraint(
+            _bounded_text("action_medication_details", 500), name="action_details_valid"
+        ),
+        CheckConstraint(_nonnegative("rutf_sachets_dispensed"), name="rutf_sachets_nonnegative"),
+        *_wfh_checks(),
         Index("ix_otp_follow_up_visits_admission_date", "otp_admission_id", "visit_date", "id"),
         Index("ix_otp_follow_up_visits_outcome", "visit_outcome_id"),
         Index("ix_otp_follow_up_visits_oedema", "bilateral_pitting_oedema_id"),
@@ -171,14 +236,19 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("otp_admissions.id", ondelete="RESTRICT"), nullable=False
     )
     visit_date: Mapped[date] = mapped_column(nullable=False)
+    # Legacy (Ethiopian) column label "Week"; the Nigerian card numbers visits instead.
     week_number: Mapped[int | None]
-    bilateral_pitting_oedema_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
-    muac_cm: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    visit_number: Mapped[int | None]
+    bilateral_pitting_oedema_id: Mapped[UUID | None] = _reference_fk()
+    muac_mm: Mapped[int | None]
     weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
     height_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
     wfh_as_recorded: Mapped[str | None] = mapped_column(String(50))
+    wfh_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
+    wfh_reference_standard: Mapped[str | None] = mapped_column(String(32))
+    # Recorded by the health worker, never computed in Stage 14 (decision register O4).
+    weight_loss: Mapped[bool | None] = mapped_column(Boolean)
+    no_weight_change: Mapped[bool | None] = mapped_column(Boolean)
     diarrhoea_days: Mapped[int | None]
     vomiting_days: Mapped[int | None]
     fever_days: Mapped[int | None]
@@ -186,19 +256,21 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     temperature_c: Mapped[Decimal | None] = mapped_column(Numeric(4, 1))
     respiratory_rate_per_min: Mapped[int | None]
     dehydrated: Mapped[bool | None] = mapped_column(Boolean)
-    # The form gives no Y/N or value list for this row, so the written value is kept verbatim.
+    # Legacy verbatim text (the Ethiopian card has no Y/N); Nigerian records use the boolean.
     anaemia_palmar_pallor_as_recorded: Mapped[str | None] = mapped_column(String(50))
+    palmar_pallor_anaemia: Mapped[bool | None] = mapped_column(Boolean)
     skin_infection: Mapped[bool | None] = mapped_column(Boolean)
-    rutf_test_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
+    superficial_infection: Mapped[bool | None] = mapped_column(Boolean)
+    rutf_test_id: Mapped[UUID | None] = _reference_fk()
     action_needed: Mapped[bool | None] = mapped_column(Boolean)
     other_medication: Mapped[str | None] = mapped_column(Text)
-    # The examiner written on the card; the recording user is the audit actor.
+    action_medication_required: Mapped[bool | None] = mapped_column(Boolean)
+    action_medication_details: Mapped[str | None] = mapped_column(Text)
+    # Recording only: no stock deduction and no comparison with the Table 4.9 ration.
+    rutf_sachets_dispensed: Mapped[int | None]
+    # Examiner's name or initials as written; the recording user is the audit actor.
     examiner_name: Mapped[str | None] = mapped_column(String(200))
-    visit_outcome_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("reference_values.id", ondelete="RESTRICT")
-    )
+    visit_outcome_id: Mapped[UUID | None] = _reference_fk()
 
     admission: Mapped[OtpAdmission] = relationship(back_populates="follow_up_visits", lazy="raise")
     bilateral_pitting_oedema: Mapped[ReferenceValue | None] = relationship(
@@ -210,3 +282,152 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     visit_outcome: Mapped[ReferenceValue | None] = relationship(
         foreign_keys=[visit_outcome_id], lazy="raise"
     )
+
+
+# Assessment API field -> (relationship attribute, reference set). Nigerian card only.
+ASSESSMENT_REFERENCES = {
+    "stools_per_day_code": ("stools_per_day", "ng_otp_stools_per_day"),
+    "appetite_code": ("appetite", "ng_otp_appetite"),
+    "respiration_rate_band_code": ("respiration_rate_band", "ng_otp_respiration_rate_band"),
+    "conjunctivae_palmar_coloration_code": (
+        "conjunctivae_palmar_coloration",
+        "ng_otp_conjunctivae_palmar_coloration",
+    ),
+    "eyes_code": ("eyes", "ng_otp_eyes"),
+    "dehydration_code": ("dehydration", "ng_otp_dehydration"),
+    "consciousness_code": ("consciousness", "ng_otp_consciousness"),
+    "extremities_code": ("extremities", "ng_otp_extremities"),
+    "ears_code": ("ears", "ng_otp_ears"),
+    "mouth_code": ("mouth", "ng_otp_mouth"),
+    "lymph_nodes_code": ("lymph_nodes", "ng_otp_lymph_nodes"),
+    "skin_changes_code": ("skin_changes", "ng_otp_skin_changes"),
+    "paracheck_code": ("paracheck", "ng_otp_paracheck"),
+    "hiv_test_result_code": ("hiv_test_result", "ng_otp_hiv_test_result"),
+}
+
+
+class OtpAdmissionAssessment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Nigerian OTP card admission history, physical examination, immunisation and HIV/TB.
+
+    One-to-one with an OtpAdmission, kept separate so the admission row stays the enrolment
+    anchor and the sensitive HIV fields live in one gated record. Every field is optional: the
+    card marks none as mandatory (decision register O3).
+    """
+
+    __tablename__ = "otp_admission_assessments"
+    __table_args__ = (
+        UniqueConstraint("otp_admission_id"),
+        CheckConstraint(_bounded_text("oedema_duration_as_recorded", 100), name="oedema_duration"),
+        CheckConstraint(_bounded_text("reported_problems", 1000), name="reported_problems_valid"),
+        CheckConstraint(_nonnegative("respiration_rate_per_min"), name="respiration_nonnegative"),
+        CheckConstraint(_finite_nonnegative("temperature_c"), name="temperature_valid"),
+    )
+
+    otp_admission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_admissions.id", ondelete="RESTRICT"), nullable=False
+    )
+    # History
+    diarrhoea: Mapped[bool | None] = mapped_column(Boolean)
+    stools_per_day_id: Mapped[UUID | None] = _reference_fk()
+    vomiting: Mapped[bool | None] = mapped_column(Boolean)
+    passing_urine: Mapped[bool | None] = mapped_column(Boolean)
+    cough: Mapped[bool | None] = mapped_column(Boolean)
+    oedema_duration_as_recorded: Mapped[str | None] = mapped_column(String(100))
+    appetite_id: Mapped[UUID | None] = _reference_fk()
+    breastfeeding: Mapped[bool | None] = mapped_column(Boolean)
+    reported_problems: Mapped[str | None] = mapped_column(Text)
+    # Physical examination at admission
+    respiration_rate_per_min: Mapped[int | None]
+    respiration_rate_band_id: Mapped[UUID | None] = _reference_fk()
+    chest_indrawing: Mapped[bool | None] = mapped_column(Boolean)
+    temperature_c: Mapped[Decimal | None] = mapped_column(Numeric(4, 1))
+    conjunctivae_palmar_coloration_id: Mapped[UUID | None] = _reference_fk()
+    eyes_id: Mapped[UUID | None] = _reference_fk()
+    thirsty: Mapped[bool | None] = mapped_column(Boolean)
+    dehydration_id: Mapped[UUID | None] = _reference_fk()
+    consciousness_id: Mapped[UUID | None] = _reference_fk()
+    extremities_id: Mapped[UUID | None] = _reference_fk()
+    ears_id: Mapped[UUID | None] = _reference_fk()
+    mouth_id: Mapped[UUID | None] = _reference_fk()
+    lymph_nodes_id: Mapped[UUID | None] = _reference_fk()
+    disability: Mapped[bool | None] = mapped_column(Boolean)
+    skin_changes_id: Mapped[UUID | None] = _reference_fk()
+    paracheck_id: Mapped[UUID | None] = _reference_fk()
+    # Immunisation at admission
+    measles_given: Mapped[bool | None] = mapped_column(Boolean)
+    fully_immunised: Mapped[bool | None] = mapped_column(Boolean)
+    # HIV/TB (HIV fields, ART and cotrimoxazole prophylaxis are gated by otp.hiv_status.read)
+    hiv_test_date: Mapped[date | None]
+    hiv_test_result_id: Mapped[UUID | None] = _reference_fk()
+    on_art: Mapped[bool | None] = mapped_column(Boolean)
+    on_tb_therapy: Mapped[bool | None] = mapped_column(Boolean)
+    on_cotrimoxazole_prophylaxis: Mapped[bool | None] = mapped_column(Boolean)
+
+    stools_per_day: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[stools_per_day_id], lazy="raise"
+    )
+    appetite: Mapped[ReferenceValue | None] = relationship(foreign_keys=[appetite_id], lazy="raise")
+    respiration_rate_band: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[respiration_rate_band_id], lazy="raise"
+    )
+    conjunctivae_palmar_coloration: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[conjunctivae_palmar_coloration_id], lazy="raise"
+    )
+    eyes: Mapped[ReferenceValue | None] = relationship(foreign_keys=[eyes_id], lazy="raise")
+    dehydration: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[dehydration_id], lazy="raise"
+    )
+    consciousness: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[consciousness_id], lazy="raise"
+    )
+    extremities: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[extremities_id], lazy="raise"
+    )
+    ears: Mapped[ReferenceValue | None] = relationship(foreign_keys=[ears_id], lazy="raise")
+    mouth: Mapped[ReferenceValue | None] = relationship(foreign_keys=[mouth_id], lazy="raise")
+    lymph_nodes: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[lymph_nodes_id], lazy="raise"
+    )
+    skin_changes: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[skin_changes_id], lazy="raise"
+    )
+    paracheck: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[paracheck_id], lazy="raise"
+    )
+    hiv_test_result: Mapped[ReferenceValue | None] = relationship(
+        foreign_keys=[hiv_test_result_id], lazy="raise"
+    )
+
+
+class OtpTreatmentRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One routine medicine, vaccination or HIV/TB treatment written on the Nigerian OTP card.
+
+    Recording only: doses are stored as written and never calculated or checked (Stage 17).
+    """
+
+    __tablename__ = "otp_treatment_records"
+    __table_args__ = (
+        CheckConstraint(_bounded_text("dosage_as_recorded", 200), name="dosage_valid"),
+        CheckConstraint(_bounded_text("drug_name", 200), name="drug_name_valid"),
+        Index("ix_otp_treatment_records_admission_date", "otp_admission_id", "given_on", "id"),
+        Index("ix_otp_treatment_records_medication", "medication_id"),
+        Index("ix_otp_treatment_records_visit", "otp_follow_up_visit_id"),
+    )
+
+    otp_admission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_admissions.id", ondelete="RESTRICT"), nullable=False
+    )
+    medication_id: Mapped[UUID] = mapped_column(
+        ForeignKey("reference_values.id", ondelete="RESTRICT"), nullable=False
+    )
+    timing_id: Mapped[UUID | None] = _reference_fk()
+    given_on: Mapped[date] = mapped_column(nullable=False)
+    dosage_as_recorded: Mapped[str | None] = mapped_column(String(200))
+    # Required when the medication code is "other"; rejected otherwise.
+    drug_name: Mapped[str | None] = mapped_column(String(200))
+    otp_follow_up_visit_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("otp_follow_up_visits.id", ondelete="RESTRICT")
+    )
+
+    medication: Mapped[ReferenceValue] = relationship(foreign_keys=[medication_id], lazy="raise")
+    timing: Mapped[ReferenceValue | None] = relationship(foreign_keys=[timing_id], lazy="raise")

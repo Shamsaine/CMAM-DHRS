@@ -10,7 +10,16 @@ from cmam_dhrs.modules.cmam.schemas import LocationView
 from cmam_dhrs.modules.cmam.service import CmamService
 from cmam_dhrs.modules.locations.models import Location
 from cmam_dhrs.modules.otp.exceptions import otp_error
+from cmam_dhrs.modules.otp.forms import (
+    ADMISSION_ONLY_ON,
+    ADMISSION_REFERENCES,
+    ENTRY_SUBTYPE_CATEGORY,
+    LEGACY,
+    RETIRED,
+    reject_other_version_fields,
+)
 from cmam_dhrs.modules.otp.models import OtpAdmission
+from cmam_dhrs.modules.otp.references import resolve_reference
 from cmam_dhrs.modules.otp.schemas import (
     OtpAdmissionCorrection,
     OtpAdmissionCreate,
@@ -25,7 +34,6 @@ from cmam_dhrs.modules.otp.schemas import (
 from cmam_dhrs.modules.patients.access import visible_patient_predicate
 from cmam_dhrs.modules.patients.models import Patient
 from cmam_dhrs.modules.patients.schemas import PatientSummary
-from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
 from cmam_dhrs.shared.datetime import utc_now
 from cmam_dhrs.shared.pagination import PaginationParams
 
@@ -33,13 +41,8 @@ READ = "otp.admissions.read"
 CREATE = "otp.admissions.create"
 CORRECT = "otp.admissions.correct"
 COMPONENT_CODE = "outpatient_care"
-# API field -> (model relationship attribute, controlled system reference set).
-REFERENCES = {
-    "referral_source_code": ("referral_source", "otp_referral_source"),
-    "admission_type_code": ("admission_type", "otp_admission_type"),
-    "admission_route_code": ("admission_route", "otp_admission_route"),
-    "bilateral_pitting_oedema_code": ("bilateral_pitting_oedema", "otp_bilateral_pitting_oedema"),
-}
+# API field -> (model relationship attribute, reference set per form version).
+REFERENCES = ADMISSION_REFERENCES
 
 
 def _choice(value):
@@ -55,28 +58,22 @@ class OtpAdmissionService:
         self.audit = AuditService(db)
         self.cmam = CmamService(db)
 
-    async def _reference(self, field, code):
-        if code is None:
-            return None
-        _, set_code = REFERENCES[field]
-        value = await self.db.scalar(
-            select(ReferenceValue)
-            .join(ReferenceSet, ReferenceSet.id == ReferenceValue.reference_set_id)
-            .where(
-                ReferenceSet.code == set_code,
-                ReferenceSet.is_system.is_(True),
-                ReferenceSet.is_active.is_(True),
-                ReferenceValue.code == code,
-                ReferenceValue.is_active.is_(True),
-            )
+    async def _reference(self, field, code, form_version):
+        return await resolve_reference(
+            self.db, field, code, REFERENCES[field][1].get(form_version), form_version
         )
-        if value is None:
+
+    @staticmethod
+    def _check_entry(category, subtype):
+        # Table 4.2 (2010, p.36) states which sub-types are new and which are old cases.
+        if category is None or subtype is None:
+            return
+        if ENTRY_SUBTYPE_CATEGORY.get(subtype.code) != category.code:
             raise otp_error(
-                "OTP_REFERENCE_VALUE_INVALID",
-                f"Select an active value from the {set_code} reference set for {field}.",
+                "OTP_ENTRY_CATEGORY_MISMATCH",
+                "The admission entry sub-type does not belong to the selected entry category.",
                 400,
             )
-        return value
 
     async def _visible_patient(self, user_id, patient_id):
         predicate = await visible_patient_predicate(self.access, user_id)
@@ -127,6 +124,7 @@ class OtpAdmissionService:
         admission, enrollment, episode, patient, component, location = row
         return {
             "id": admission.id,
+            "form_version": admission.form_version,
             "otp_registration_number": admission.otp_registration_number,
             "admission_date": enrollment.enrolled_on,
             "admission_type": _choice(admission.admission_type),
@@ -165,14 +163,22 @@ class OtpAdmissionService:
             readmission_relapse=admission.readmission_relapse,
             additional_information=admission.additional_information,
             bilateral_pitting_oedema=_choice(admission.bilateral_pitting_oedema),
-            muac_cm=admission.muac_cm,
+            muac_mm=admission.muac_mm,
             weight_kg=admission.weight_kg,
             height_length_cm=admission.height_length_cm,
             wfh_as_recorded=admission.wfh_as_recorded,
+            wfh_value=admission.wfh_value,
+            wfh_reference_standard=admission.wfh_reference_standard,
             admission_criterion_oedema=admission.admission_criterion_oedema,
             admission_criterion_muac=admission.admission_criterion_muac,
             admission_criterion_wfh=admission.admission_criterion_wfh,
             admission_criterion_other=admission.admission_criterion_other,
+            card_readmission=admission.card_readmission,
+            card_relapse=admission.card_relapse,
+            card_defaulter=admission.card_defaulter,
+            entry_category=_choice(admission.entry_category),
+            entry_subtype=_choice(admission.entry_subtype),
+            community_health_worker_name=admission.community_health_worker_name,
         )
 
     async def _read_predicates(self, user_id):
@@ -200,6 +206,12 @@ class OtpAdmissionService:
     async def create(self, actor, body: OtpAdmissionCreate):
         async with self.access.scoped_mutation(actor):
             await self.access.require(actor.user.id, CREATE, body.service_location_id)
+            if body.form_version in RETIRED:
+                raise otp_error(
+                    "OTP_FORM_VERSION_RETIRED",
+                    "New OTP admissions use the Nigerian OTP card; the legacy card is retired.",
+                )
+            reject_other_version_fields(body.form_version, body.model_dump(), ADMISSION_ONLY_ON)
             patient = await self._visible_patient(actor.user.id, body.patient_id)
             if body.admission_date > utc_now().date():
                 raise otp_error(
@@ -222,8 +234,10 @@ class OtpAdmissionService:
                     "OTP_COMPONENT_UNAVAILABLE", "Outpatient Care is not currently available."
                 )
             references = {
-                field: await self._reference(field, getattr(body, field)) for field in REFERENCES
+                field: await self._reference(field, getattr(body, field), body.form_version)
+                for field in REFERENCES
             }
+            self._check_entry(references["entry_category_code"], references["entry_subtype_code"])
 
             # Shared Stage 7 lifecycle: reuse the open Episode or open one, then start the
             # outpatient_care enrollment. Its rules (one active enrollment per component per
@@ -263,6 +277,7 @@ class OtpAdmissionService:
                     "patient_id": str(patient.id),
                     "episode_id": str(episode.id),
                     "component_enrollment_id": str(enrollment.id),
+                    "form_version": admission.form_version,
                 },
             )
             # Already authorized above; reload refreshed so responses show stored NUMERIC scale.
@@ -290,8 +305,12 @@ class OtpAdmissionService:
                     OtpAdmission.otp_registration_number == filters.otp_registration_number.strip()
                 )
             if filters.admission_type_code is not None:
-                value = await self._reference("admission_type_code", filters.admission_type_code)
+                value = await self._reference(
+                    "admission_type_code", filters.admission_type_code, LEGACY
+                )
                 conditions.append(OtpAdmission.admission_type_id == value.id)
+            if filters.form_version is not None:
+                conditions.append(OtpAdmission.form_version == filters.form_version)
             if filters.service_location_id is not None:
                 conditions.append(
                     ComponentEnrollment.service_location_id == filters.service_location_id
@@ -341,16 +360,20 @@ class OtpAdmissionService:
                 )
             changes = body.model_dump(exclude_unset=True)
             changes.pop("expected_updated_at")
+            # Legacy records stay correctable with their original fields and value lists;
+            # a stored Ethiopian value is never reinterpreted as a Nigerian one.
+            reject_other_version_fields(admission.form_version, changes, ADMISSION_ONLY_ON)
             changed_fields = []
             for field in REFERENCES:
                 if field not in changes:
                     continue
                 attribute = REFERENCES[field][0]
-                value = await self._reference(field, changes.pop(field))
+                value = await self._reference(field, changes.pop(field), admission.form_version)
                 current = getattr(admission, attribute)
                 if (current.id if current else None) != (value.id if value else None):
                     setattr(admission, attribute, value)
                     changed_fields.append(field)
+            self._check_entry(admission.entry_category, admission.entry_subtype)
             for field, value in changes.items():
                 if getattr(admission, field) != value:
                     setattr(admission, field, value)
@@ -370,6 +393,7 @@ class OtpAdmissionService:
                     "patient_id": str(patient.id),
                     "episode_id": str(episode.id),
                     "component_enrollment_id": str(enrollment.id),
+                    "form_version": admission.form_version,
                     "changed_fields": sorted(changed_fields),
                 },
             )

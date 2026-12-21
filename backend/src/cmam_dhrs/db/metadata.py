@@ -4,6 +4,7 @@ from cmam_dhrs.db.base import Base
 from cmam_dhrs.modules.access import models as access_models  # noqa: F401
 from cmam_dhrs.modules.audit import models as audit_models  # noqa: F401
 from cmam_dhrs.modules.auth import models as auth_models  # noqa: F401
+from cmam_dhrs.modules.clinical_rules import models as clinical_rule_models  # noqa: F401
 from cmam_dhrs.modules.cmam import models as cmam_models  # noqa: F401
 from cmam_dhrs.modules.locations import models as location_models  # noqa: F401
 from cmam_dhrs.modules.otp import models as otp_models  # noqa: F401

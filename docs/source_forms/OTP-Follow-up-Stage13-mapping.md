@@ -1,5 +1,11 @@
 # OTP follow-up (page 2): Stage 13 source-to-system mapping
 
+> **Legacy (Stage 14).** This mapping describes the Ethiopian card, now the frozen legacy form
+> version `et_otp_treatment_followup_card`. It applies only to records captured before Stage 14.
+> New OTP records use the Nigerian OTP card: see
+> [NG-OTP-Card-Annex6-mapping.md](NG-OTP-Card-Annex6-mapping.md). OTP MUAC is now stored in whole
+> millimetres (`muac_mm`), not `muac_cm`. The rest of this document is unchanged.
+
 Source: [OTP-Treatment-and-Follow-up.pdf](OTP-Treatment-and-Follow-up.pdf), page 2, "FOLLOW UP: OTP"
 (SHA-256 `9121404a35dfc01240da96c0db232af1528d64ccbefac6d2d0be35669c44e91d`, unchanged). Page 2
 was inspected visually as a rendered image. The Stage 12 admission mapping is
