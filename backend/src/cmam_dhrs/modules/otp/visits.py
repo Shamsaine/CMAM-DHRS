@@ -6,7 +6,7 @@ from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.cmam.models import ComponentEnrollment, ProgrammeComponent
 from cmam_dhrs.modules.otp.exceptions import otp_error
-from cmam_dhrs.modules.otp.forms import VISIT_ONLY_ON, VISIT_REFERENCES, reject_other_version_fields
+from cmam_dhrs.modules.otp.forms import VISIT_REFERENCES
 from cmam_dhrs.modules.otp.models import OtpAdmission, OtpFollowUpVisit
 from cmam_dhrs.modules.otp.references import choice as _choice
 from cmam_dhrs.modules.otp.references import resolve_reference
@@ -29,14 +29,12 @@ CORRECT = "otp.visits.correct"
 # VISIT_REFERENCES (forms.py): API field -> (model relationship, reference set per form version).
 PLAIN_FIELDS = (
     "visit_date",
-    "week_number",
     "visit_number",
     "muac_mm",
     "weight_kg",
     "weight_loss",
     "no_weight_change",
     "height_length_cm",
-    "wfh_as_recorded",
     "wfh_value",
     "wfh_reference_standard",
     "diarrhoea_days",
@@ -46,12 +44,8 @@ PLAIN_FIELDS = (
     "temperature_c",
     "respiratory_rate_per_min",
     "dehydrated",
-    "anaemia_palmar_pallor_as_recorded",
     "palmar_pallor_anaemia",
-    "skin_infection",
     "superficial_infection",
-    "action_needed",
-    "other_medication",
     "action_medication_required",
     "action_medication_details",
     "rutf_sachets_dispensed",
@@ -75,7 +69,7 @@ class OtpFollowUpVisitService:
     async def _reference(self, field, code, form_version):
         """Visits use the value lists of their admission's form version (they inherit it)."""
         return await resolve_reference(
-            self.db, field, code, VISIT_REFERENCES[field][1].get(form_version), form_version
+            self.db, field, code, VISIT_REFERENCES[field][1][form_version]
         )
 
     async def _scope(self, user_id, permission):
@@ -187,9 +181,6 @@ class OtpFollowUpVisitService:
                     "New follow-up visits require an active OTP (outpatient care) enrollment.",
                 )
             self._validate_date(body.visit_date, enrollment.enrolled_on)
-            reject_other_version_fields(
-                admission.form_version, body.model_dump(exclude_unset=True), VISIT_ONLY_ON
-            )
             references = {
                 field: await self._reference(field, getattr(body, field), admission.form_version)
                 for field in VISIT_REFERENCES
@@ -266,8 +257,7 @@ class OtpFollowUpVisitService:
             # cannot precede the admission or be in the future.
             if "visit_date" in changes:
                 self._validate_date(changes["visit_date"], enrollment.enrolled_on)
-            # Corrections keep the admission's form version and its value lists (legacy too).
-            reject_other_version_fields(admission.form_version, changes, VISIT_ONLY_ON)
+            # Corrections keep the admission's form version and its value lists.
             changed_fields = []
             for field in VISIT_REFERENCES:
                 if field not in changes:

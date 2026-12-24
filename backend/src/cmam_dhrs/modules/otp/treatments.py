@@ -5,7 +5,6 @@ from cmam_dhrs.modules.access.service import AccessService
 from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.otp.exceptions import otp_error
-from cmam_dhrs.modules.otp.forms import require_supported_child_records
 from cmam_dhrs.modules.otp.hiv import HIV_MEDICATION_CODES, can_read_hiv, hiv_forbidden
 from cmam_dhrs.modules.otp.models import OtpAdmission, OtpFollowUpVisit, OtpTreatmentRecord
 from cmam_dhrs.modules.otp.references import choice, resolve_reference
@@ -169,7 +168,6 @@ class OtpTreatmentService:
             )
             admission, enrollment, episode, patient, _, location = row
             await self.access.require(actor.user.id, CREATE, location.id)
-            require_supported_child_records(admission.form_version)
             if body.medication_code in HIV_MEDICATION_CODES and not await can_read_hiv(
                 self.access, actor.user.id, location.id
             ):

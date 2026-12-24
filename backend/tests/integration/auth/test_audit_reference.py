@@ -33,6 +33,7 @@ OTP_AND_SFP_SETS = [
     "ng_otp_ears",
     "ng_otp_entry_category",
     "ng_otp_entry_subtype",
+    "ng_otp_exit_category",
     "ng_otp_extremities",
     "ng_otp_eyes",
     "ng_otp_hiv_test_result",
@@ -48,12 +49,6 @@ OTP_AND_SFP_SETS = [
     "ng_otp_treatment_medication",
     "ng_otp_treatment_timing",
     "ng_otp_visit_outcome",
-    "otp_admission_route",
-    "otp_admission_type",
-    "otp_bilateral_pitting_oedema",
-    "otp_referral_source",
-    "otp_rutf_test",
-    "otp_visit_outcome",
     "sex",
     "sfp_entry_category",
     "sfp_intervention_type",
@@ -289,6 +284,7 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
         "ng_otp_ears",
         "ng_otp_entry_category",
         "ng_otp_entry_subtype",
+        "ng_otp_exit_category",
         "ng_otp_extremities",
         "ng_otp_eyes",
         "ng_otp_hiv_test_result",
@@ -304,12 +300,6 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
         "ng_otp_treatment_medication",
         "ng_otp_treatment_timing",
         "ng_otp_visit_outcome",
-        "otp_admission_route",
-        "otp_admission_type",
-        "otp_bilateral_pitting_oedema",
-        "otp_referral_source",
-        "otp_rutf_test",
-        "otp_visit_outcome",
         "sex",
         "sfp_entry_category",
         "sfp_exit_category",
@@ -725,7 +715,7 @@ async def test_stage5_roundtrip_seed_metadata_and_preserved_prior_data(auth_env,
     await auth_env.migrate()
     async with auth_env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 49
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 53
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
         assert (

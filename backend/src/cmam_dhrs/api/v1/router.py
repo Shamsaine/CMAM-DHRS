@@ -9,6 +9,8 @@ from cmam_dhrs.modules.clinical_rules.router import router as clinical_rule_rout
 from cmam_dhrs.modules.cmam.router import patient_episode_router
 from cmam_dhrs.modules.cmam.router import router as cmam_router
 from cmam_dhrs.modules.locations.router import router as location_router
+from cmam_dhrs.modules.otp.exit_router import router as otp_exit_router
+from cmam_dhrs.modules.otp.guidance_router import router as otp_guidance_router
 from cmam_dhrs.modules.otp.record_router import router as otp_record_router
 from cmam_dhrs.modules.otp.router import router as otp_admission_router
 from cmam_dhrs.modules.otp.visit_router import router as otp_visit_router
@@ -45,4 +47,6 @@ router.include_router(sfp_exit_router)
 router.include_router(otp_admission_router)
 router.include_router(otp_visit_router)
 router.include_router(otp_record_router)
+router.include_router(otp_exit_router)
+router.include_router(otp_guidance_router)
 router.include_router(clinical_rule_router)

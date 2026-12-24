@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 
-async def test_cmam_read_routes_require_bearer_and_have_no_mutation_paths(client):
+async def test_cmam_routes_require_bearer_and_only_manual_close_mutates(client):
     schema = (await client.get("/openapi.json")).json()
     expected = {
         "/api/v1/cmam/components",
@@ -9,8 +9,15 @@ async def test_cmam_read_routes_require_bearer_and_have_no_mutation_paths(client
         "/api/v1/cmam/episodes/{episode_id}/enrollments",
         "/api/v1/patients/{patient_id}/cmam-episodes",
     }
+    close = "/api/v1/cmam/episodes/{episode_id}/close"
     paths = {path for path in schema["paths"] if "/cmam" in path}
-    assert paths == expected
+    assert paths == expected | {close}
+    # Stage 15: the only CMAM mutation is the manual close; there is no reopen, PATCH or DELETE.
+    assert set(schema["paths"][close]) == {"post"}
+    assert schema["paths"][close]["post"]["security"] == [{"BearerAccessToken": []}]
+    response = await client.post(close.replace("{episode_id}", str(uuid4())), json={})
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
     for path in expected:
         operations = schema["paths"][path]
         assert set(operations) == {"get"}

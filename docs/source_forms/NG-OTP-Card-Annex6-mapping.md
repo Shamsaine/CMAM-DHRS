@@ -1,6 +1,7 @@
 # Nigerian OTP card (FMoH 2010, Annex 6) and routine medicines (Annex 7) - source-to-system mapping
 
-Stage 14. Form version code: `ng_fmoh_2010_annex6_otp_card` (current).
+Stage 14, updated in Stage 15 (decision D6 and the exit mapping). Form version code:
+`ng_fmoh_2010_annex6_otp_card`, the only form version since D6.
 
 ## Source
 
@@ -35,7 +36,7 @@ marked provisional. Labels keep the card's wording.
 | Age (months) | Header | `age_months` | Same | EXISTING | Recorded as written, not derived |
 | Sex M / F | Header | `Patient.sex` | Linked | IDENTITY | |
 | Date of Admission | Header | `ComponentEnrollment.enrolled_on` | Same | EXISTING | |
-| Referral / Admission from: Community, Self-Referral, From other centre, From inpatient | Header | `referral_source_id` (Ethiopian set) | Same column; **Nigerian set `ng_otp_referral_source`**: `community`, `self_referral`, `from_other_centre`, `from_inpatient` | REMAP | Validated per form version; Ethiopian values are not relabelled |
+| Referral / Admission from: Community, Self-Referral, From other centre, From inpatient | Header | `referral_source_id` (Ethiopian set) | Same column; **Nigerian set `ng_otp_referral_source`**: `community`, `self_referral`, `from_other_centre`, `from_inpatient` | REMAP | Only the Nigerian list is valid (the earlier list was removed with D6, Stage 15) |
 | Walking distance to home (hrs) | Header | `distance_to_home_hours` | Same | EXISTING | |
 | Weight (kg) | Admission anthropometry | `weight_kg` | Same | EXISTING | |
 | Height (cm) | Admission anthropometry | `height_length_cm` | Same | EXISTING | |
@@ -43,9 +44,9 @@ marked provisional. Labels keep the card's wording.
 | Admission Criteria: Oedema | Admission criteria | `admission_criterion_oedema` | Same | EXISTING | Grade recorded in `bilateral_pitting_oedema_code`, Nigerian set `ng_otp_oedema_grade` (+, ++, +++; Box 3.1, p.31) |
 | Admission Criteria: MUAC < 11.5 cm | Admission criteria | `admission_criterion_muac` | Same flag; Nigerian label documented | EXISTING | Not validated against the measurement (Stage 14 restriction) |
 | Admission Criteria: WFH < -3 ZS | Admission criteria | `admission_criterion_wfh` | Same flag | EXISTING | Not validated |
-| Readmission / Relapse / Defaulter (tick boxes) | Admission criteria row | `readmission_relapse` (Ethiopian Y/N) | **NEW** `card_readmission`, `card_relapse`, `card_defaulter` (nullable booleans, as ticked) | NEW + POLICY | Meaning of "Readmission" is not defined by the guideline. Not derived from or into the entry category |
+| Readmission / Relapse / Defaulter (tick boxes) | Admission criteria row | `readmission_relapse` (Ethiopian Y/N, removed with D6) | **NEW** `card_readmission`, `card_relapse`, `card_defaulter` (nullable booleans, as ticked) | NEW + POLICY | Meaning of "Readmission" is not defined by the guideline. Not derived from or into the entry category. Record-only in Stage 15 (P5); the readmission link is `previous_otp_admission_id` (see "Exit and readmission") |
 | (Table 4.2 entry type: New / Old with sub-type) | Not on the card; Table 4.2 (p.36) | none | **NEW** `entry_category_code` (`ng_otp_entry_category`: `new_case`, `old_case`) and `entry_subtype_code` (`ng_otp_entry_subtype`: `new_admission`, `relapse` → new; `from_stabilisation_care`, `transfer_from_other_otp`, `returned_defaulter` → old) | NEW | Table 4.2 makes the sub-type → category rule explicit, so a mismatched pair is rejected (400 `OTP_ENTRY_CATEGORY_MISMATCH`). Neither is derived from the other or from the card ticks |
-| WFH (ZS) | Admission criteria | `wfh_as_recorded` text | **NEW** `wfh_value` NUMERIC(7,3) + `wfh_reference_standard` (`who_z_score` / `nchs_percent_median`, SFP pattern); `wfh_as_recorded` kept for non-numeric entries | NEW | No z-score calculation (Stage 17) |
+| WFH (ZS) | Admission criteria | `wfh_as_recorded` text | **NEW** `wfh_value` NUMERIC(7,3) + `wfh_reference_standard` (`who_z_score` / `nchs_percent_median`, SFP pattern); `wfh_as_recorded` removed with D6 (Stage 15) | NEW | No z-score calculation (Stage 17) |
 | History: Diarrhoea Yes/No | History | none | `otp_admission_assessments.diarrhoea` bool | NEW | |
 | Stools/Day 1-3, 4-5, >5 | History | none | `stools_per_day_code` (`ng_otp_stools_per_day`: `one_to_three`, `four_to_five`, `more_than_five`) | NEW | |
 | Vomiting Yes/No | History | none | `vomiting` bool | NEW | |
@@ -90,25 +91,25 @@ version.
 | Nigerian card label | Existing system field | Stage 14 representation | Classification | Notes / ambiguity |
 |---|---|---|---|---|
 | Name / REG. No. | Admission | Linked | IDENTITY | |
-| Visits (1) ADM, 2 ... 12 | `week_number` (Ethiopian "Week") | **NEW** `visit_number` integer ≥ 1, optional, unbounded, not unique; `week_number` is legacy-only | NEW + POLICY | The Nigerian card numbers visits, not weeks. ADM = visit 1. Twelve printed columns are a paper layout, not a limit |
+| Visits (1) ADM, 2 ... 12 | `week_number` (Ethiopian "Week") | **NEW** `visit_number` integer ≥ 1, optional, unbounded, not unique; `week_number` removed with D6 | NEW + POLICY | The Nigerian card numbers visits, not weeks. ADM = visit 1. Twelve printed columns are a paper layout, not a limit |
 | Date | `visit_date` | Same, required | EXISTING | |
 | Weight (kg) | `weight_kg` | Same | EXISTING | The card's "*" footnote (below admission weight: home visit or refer) is advisory, Stage 17 |
 | Weight loss (Y/N) | none | `weight_loss` bool, as written | DERIVED-LATER | Not computed |
 | No change in weight (Y/N) | none | `no_weight_change` bool, as written | DERIVED-LATER | The "**" footnote (no change by the 4th visit) is advisory, Stage 17 |
 | Height (cm) | `height_length_cm` | Same | EXISTING | Table 4.12: monthly |
-| WFH ZS | `wfh_as_recorded` | **NEW** `wfh_value` + `wfh_reference_standard` (SFP pattern); `wfh_as_recorded` kept | NEW | No calculation |
+| WFH ZS | `wfh_as_recorded` | **NEW** `wfh_value` + `wfh_reference_standard` (SFP pattern); `wfh_as_recorded` removed with D6 | NEW | No calculation |
 | MUAC (cm) | `muac_cm` | **`muac_mm`** integer | REMAP | Breaking |
 | Oedema (+ ++ +++) | `bilateral_pitting_oedema_id` | Same column; set `ng_otp_oedema_grade` on Nigerian records | REMAP | Blank = not recorded; no "no oedema" value is printed (POLICY) |
 | Diarrhoea / Vomiting / Fever / Cough (# days) | `*_days` | Same | EXISTING | |
-| RUTF Test Good / Poor / Refused | `rutf_test_id` (Passed/Failed) | Same column; set `ng_otp_rutf_test`: `good`, `poor`, `refused` | REMAP | Passed/Failed valid for legacy records only |
+| RUTF Test Good / Poor / Refused | `rutf_test_id` (Passed/Failed) | Same column; set `ng_otp_rutf_test`: `good`, `poor`, `refused` | REMAP | Passed/Failed removed with D6 |
 | Temperature (°C) | `temperature_c` | Same | EXISTING | |
 | Respiratory Rate (# / min) | `respiratory_rate_per_min` | Same | EXISTING | |
 | Dehydrated (Y/N) | `dehydrated` | Same | EXISTING | |
-| Palmar Pallor / Anaemia (Y/N) | `anaemia_palmar_pallor_as_recorded` text | **NEW** `palmar_pallor_anaemia` bool; verbatim text column legacy-only | NEW | The Nigerian card prints Y/N, unlike the Ethiopian card |
-| Superficial Infection (Y/N) | `skin_infection` (Ethiopian "Skin infection") | **NEW** `superficial_infection` bool; `skin_infection` legacy-only | NEW | Different label, so not reused |
-| Action / Medication Required (Y/N) (write details) | `action_needed`, `other_medication` | **NEW** `action_medication_required` bool + `action_medication_details` text ≤ 500; Ethiopian columns legacy-only | NEW | |
+| Palmar Pallor / Anaemia (Y/N) | `anaemia_palmar_pallor_as_recorded` text | **NEW** `palmar_pallor_anaemia` bool; verbatim text column removed with D6 | NEW | The Nigerian card prints Y/N |
+| Superficial Infection (Y/N) | `skin_infection` (Ethiopian "Skin infection") | **NEW** `superficial_infection` bool; `skin_infection` removed with D6 | NEW | Different label, so not reused |
+| Action / Medication Required (Y/N) (write details) | `action_needed`, `other_medication` | **NEW** `action_medication_required` bool + `action_medication_details` text ≤ 500; the earlier columns removed with D6 | NEW | |
 | RUTF (# sachets/units) | none | **NEW** `rutf_sachets_dispensed` integer ≥ 0 | NEW | No stock deduction; no comparison with Table 4.9 |
-| OUTCOME | `visit_outcome_id` (Ethiopian legend) | Same column; set `ng_otp_visit_outcome` (below) | REMAP | Blank = continues in treatment. No outcome has any lifecycle effect |
+| OUTCOME | `visit_outcome_id` (Ethiopian legend) | Same column; set `ng_otp_visit_outcome` (below) | REMAP | Blank = continues in treatment. No outcome has any lifecycle effect; an exit is recorded only through the Stage 15 exit record (a differing final-visit outcome produces a hint, never a block) |
 | Initials of Examiner | `examiner_name` | Same column holds the initials as written | EXISTING | The audit actor is the recording user |
 | Community Health Worker: (footer) | none | **NEW** admission-level `community_health_worker_name` text ≤ 200 | NEW + POLICY | No volunteer or CHW record exists in the system; free text until one is approved |
 
@@ -144,42 +145,87 @@ health worker.
 | Immunisations: Measles | At admission, ≥ 9 months, per national calendar | `measles_vaccination`; assessment `measles_given` | NEW | |
 | Immunisations (other) | Per national EPI protocol; update calendar during treatment | `fully_immunised`; `other` records | NEW | |
 
-## Ethiopian-card fields with no Nigerian equivalent
+## Removed card (D6)
 
-These fields come from the two legacy mappings (`OTP-Treatment-and-Follow-up-mapping.md`,
-`OTP-Follow-up-Stage13-mapping.md`). Every column below is nullable and kept. It is readable and
-correctable **only** on records whose form version is `et_otp_treatment_followup_card`. A
-Nigerian-version request that sets one is rejected with 400 `OTP_FIELD_NOT_ON_FORM_VERSION`.
-
-| Ethiopian field | System field | Decision |
-|---|---|---|
-| Referrer name | `referrer_name` | Kept as legacy |
-| Admission type (New Case / Relapse / Returned Defaulter) | `admission_type_id` (`otp_admission_type`) | Kept as legacy. Nigerian records use entry category/sub-type and card ticks |
-| Admission route (Routine/Community Health Days, Stabilisation Centre, SC refusal) | `admission_route_id` | Kept as legacy |
-| Re-Admission (relapse) Y/N | `readmission_relapse` | Kept as legacy |
-| Additional information | `additional_information` | Kept as legacy |
-| Admission criterion "Other" | `admission_criterion_other` | Kept as legacy |
-| Week (ADM = 0, 1-16) | `week_number` | Kept as legacy (Nigerian uses `visit_number`) |
-| Anaemia / palmar pallor (verbatim) | `anaemia_palmar_pallor_as_recorded` | Kept as legacy |
-| Skin infection Y/N | `skin_infection` | Kept as legacy |
-| Action needed Y/N | `action_needed` | Kept as legacy |
-| Other medication (free text) | `other_medication` | Kept as legacy |
-| RUTF test Passed/Failed | `otp_rutf_test` values | Kept as legacy values |
-| Ethiopian outcome legend (OK, A, DF, T, RR, C, NR, HV, D) | `otp_visit_outcome` values | Kept as legacy values |
-| Ethiopian referral source (Community Volunteer, Other, Self-referred) | `otp_referral_source` values | Kept as legacy values |
-| Region / Woreda / Kebele, Mother's name / Reg. No. | not stored (deferred in Stage 12) | Not applicable (Nigerian card has no such fields) |
+Stage 14 kept the Ethiopian OTP card as a frozen legacy form version, with its own fields and
+value lists. On 2026-12-20 the MO decided (decision register D6) to remove it completely, because
+the system is built only for Nigeria and no deployed record used it. Stage 15 dropped its columns
+(admission: referrer name, admission type, admission route, re-admission Y/N, additional
+information, other admission criterion, verbatim WFH; visit: week, verbatim anaemia/pallor, skin
+infection, action needed, other medication, verbatim WFH), its six value lists and its mapping
+documents (last present in commit `8fe71f6`, see `README.md`). Nothing in this mapping is derived
+from that card.
 
 ## Validation by form version
 
-- **Admission create** defaults to `ng_fmoh_2010_annex6_otp_card`. A request for the legacy
-  version is refused (409 `OTP_FORM_VERSION_RETIRED`).
-- **Value lists follow the admission's form version.** Child records (visits, assessment,
-  treatments) inherit it. A Nigerian code on a legacy record, or a legacy code on a Nigerian
-  record, is 400 `OTP_REFERENCE_VALUE_INVALID`. A stored Ethiopian value is never reinterpreted.
-- **Legacy-only and Nigerian-only fields** are rejected on the other version (400
-  `OTP_FIELD_NOT_ON_FORM_VERSION`).
-- **Assessments and treatment records** exist only for Nigerian-version admissions (409
-  `OTP_FORM_VERSION_UNSUPPORTED`). The legacy version is frozen.
+- **The mechanism stays, with one value.** `form_version` is stored on every admission and shown
+  in responses (child records show their admission's version). On create it is optional and
+  defaults to `ng_fmoh_2010_annex6_otp_card`; any other value is 400 `OTP_FORM_VERSION_INVALID`.
+  A revised Nigerian card or a future card can add a version later.
+- **Value lists** are the Nigerian sets above. Any other code is 400
+  `OTP_REFERENCE_VALUE_INVALID`.
+- **Unknown fields**, including the removed card's field names, are 422 (strict request models).
+  Stage 14's `OTP_FORM_VERSION_RETIRED`, `OTP_FORM_VERSION_UNSUPPORTED` and
+  `OTP_FIELD_NOT_ON_FORM_VERSION` no longer exist.
+
+## Exit and readmission (Stage 15)
+
+### Discharge categories: Table 7.2 → `ng_otp_exit_category`
+
+Source: 2010 guideline, Chapter 7, Table 7.2 "Discharge categories from OTP", p.66 [PDF 57]. The
+labels below keep the table's wording. Staff choose the category; nothing derives it.
+
+| Table 7.2 category | Table 7.2 definition | Code | Label |
+|---|---|---|---|
+| Recovered | Meet the discharge criteria | `recovered` | Recovered |
+| Defaulter | Absent during three consecutive visits (declared DEFAULTER at third absence) | `defaulter` | Defaulter |
+| Death | Died during treatment in OTP or during transit to SC | `died` | Death |
+| Non recovered | Did not meet the discharge recovered criteria after four months in treatment | `non_recovered` | Non recovered |
+
+Transfers are not discharges. Below Table 7.2 the guideline says "Transfers between services have
+not been discharged from therapeutic care" (referred to inpatient; transfer to another outpatient
+unit), and Figure 7.1 (p.66) separates referrals from discharges. The refusal-of-transfer note
+says "The child will continue in treatment in OTP." So the visit outcomes
+`transferred_to_inpatient` and `refused_inpatient_care` are not exit categories (400
+`OTP_EXIT_CATEGORY_INVALID`).
+
+Figure 7.1 labels the same discharges "Cured, Died, Default, Non recovered". The system keeps the
+Table 7.2 wording, which is the defining table; the difference is recorded in the decision
+register (P7).
+
+### Other sources checked
+
+| Source | What it shows | Use in Stage 15 |
+|---|---|---|
+| Annex 5, OTP register (p.80) | Columns "Discharge Date" and "Discharge Outcome^" | `exit_date` and `exit_category_code`. The "^" legend did not extract from the PDF text layer, so its codes are not used (decision register, extraction item) |
+| Annex 8, tally sheet (p.84) | Recovered, Death, Defaulter, Non-Recovered, To Outpatient/Inpatient care | Agrees with Table 7.2; transfers are a separate column, not a discharge |
+| Annex 9, monthly report (p.85) | E1 recovered, E2 death, E3 defaulter, E4 non-recovered; F transfer to inpatient/outpatient care | Agrees with Table 7.2. Reporting itself is Stage 16 |
+| Chapter 7 monthly reporting (p.67) | Causes of death and reasons for defaulting are reported | `cause_of_death_as_recorded` (died only) and `default_reason_as_recorded` (defaulter only), free text ≤ 500, as recorded |
+| Discharge procedures (p.49) | RUTF ration on discharge; referral slip to SFP; recovered children may be referred to SFP | `discharge_rutf_sachets` (integer ≥ 0, no comparison) and `referred_to_sfp` (as recorded; nothing is created in SFP) |
+| 2016 inpatient guideline, Table 15 (p.81) | Inpatient exit categories (cured, defaulter confirmed/unconfirmed, medical referral) | Awareness only, for Stage 16 reporting. Not an OTP list |
+
+### Exit record fields
+
+| Field | Meaning | Rule |
+|---|---|---|
+| `exit_category_code` | Table 7.2 category, chosen by staff | Required; one of the four codes |
+| `exit_date` | Discharge date (Annex 5) | Required; not before the admission date or the latest visit; not in the future; not after the Patient's next OTP admission |
+| `final_visit_id` | The last follow-up visit, if staff link one | Optional; a visit of the same admission. A differing visit outcome gives the hint `FINAL_VISIT_OUTCOME_DIFFERS`; the exit is still saved |
+| `discharge_rutf_sachets` | RUTF given on discharge | Optional integer ≥ 0 |
+| `referred_to_sfp` | Referral slip to SFP given | Optional boolean, record-only |
+| `cause_of_death_as_recorded` | Cause of death as written | Only with `died` |
+| `default_reason_as_recorded` | Reason for defaulting as written | Only with `defaulter` |
+
+### Readmission (Table 4.2, p.36-37)
+
+- `entry_category_code` / `entry_subtype_code` keep their Stage 14 meaning.
+- `previous_otp_admission_id` links a readmission to the Patient's earlier OTP admission. It must
+  have an exit on or before the new admission date. A `relapse` link needs a `recovered` exit and a
+  `returned_defaulter` link needs a `defaulter` exit (Table 4.2 definitions). Unlinked
+  readmissions are allowed.
+- The 2-month windows are not enforced; they are shown as read-only guidance
+  (`GET /api/v1/otp/guidance/readmission`). The card ticks stay record-only (P5).
+- Registration-number suffixes for relapse (p.65, "-2") are not generated (open item O12).
 
 ## Ambiguities (open, see `docs/decisions/clinical-decision-register.md`)
 
@@ -194,3 +240,5 @@ Nigerian-version request that sets one is rejected with 400 `OTP_FIELD_NOT_ON_FO
    accepted only where row/column attribution is unambiguous (see the amoxicillin conflict).
 8. **Physical address:** the card asks for one; the system has no address field.
 9. **Visit numbering:** visits are numbered ADM, 2-12 with no stated meaning beyond 12.
+10. **Annex 5 "Discharge Outcome^":** the legend for "^" did not extract from the PDF text layer.
+    Its codes are not guessed; Table 7.2 is used instead.

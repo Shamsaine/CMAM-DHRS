@@ -26,22 +26,20 @@ def _text(max_length):
 ReferenceCode = _text(100)
 RegistrationNumber = _text(100)
 PersonName = _text(200)
-AdditionalInformation = _text(2000)
-WfhAsRecorded = _text(50)
-CriterionOther = _text(200)
 AgeMonths = Annotated[int, Field(ge=0, strict=True)]
 Hours = Annotated[Decimal, Field(ge=0, max_digits=5, decimal_places=2)]
 MuacMm = Annotated[int, Field(ge=0, strict=True)]
 WfhValue = Annotated[Decimal, Field(max_digits=7, decimal_places=3)]
 WfhStandard = Literal["who_z_score", "nchs_percent_median"]
-FormVersion = Literal["et_otp_treatment_followup_card", "ng_fmoh_2010_annex6_otp_card"]
+# Responses and filters: the only recordable version since Stage 15 (D6). Create requests take
+# any short string and the service answers 400 OTP_FORM_VERSION_INVALID for anything else.
+FormVersion = Literal["ng_fmoh_2010_annex6_otp_card"]
+FormVersionInput = _text(64)
 WeightKg = Annotated[Decimal, Field(ge=0, max_digits=7, decimal_places=3)]
 HeightLengthCm = Annotated[Decimal, Field(ge=0, max_digits=7, decimal_places=2)]
 DECIMAL_FIELDS = ("distance_to_home_hours", "weight_kg", "height_length_cm", "wfh_value")
 REFERENCE_FIELDS = (
     "referral_source_code",
-    "admission_type_code",
-    "admission_route_code",
     "bilateral_pitting_oedema_code",
     "entry_category_code",
     "entry_subtype_code",
@@ -85,28 +83,23 @@ class OtpAdmissionFields(StrictOtpInput):
     age_months: AgeMonths | None = None
     distance_to_home_hours: Hours | None = None
     referral_source_code: ReferenceCode | None = None
-    referrer_name: PersonName | None = None
-    admission_type_code: ReferenceCode | None = None
-    admission_route_code: ReferenceCode | None = None
-    readmission_relapse: bool | None = None
-    additional_information: AdditionalInformation | None = None
     bilateral_pitting_oedema_code: ReferenceCode | None = None
     muac_mm: MuacMm | None = None
     weight_kg: WeightKg | None = None
     height_length_cm: HeightLengthCm | None = None
-    wfh_as_recorded: WfhAsRecorded | None = None
     wfh_value: WfhValue | None = None
     wfh_reference_standard: WfhStandard | None = None
     admission_criterion_oedema: bool = False
     admission_criterion_muac: bool = False
     admission_criterion_wfh: bool = False
-    admission_criterion_other: CriterionOther | None = None
     card_readmission: bool | None = None
     card_relapse: bool | None = None
     card_defaulter: bool | None = None
     entry_category_code: ReferenceCode | None = None
     entry_subtype_code: ReferenceCode | None = None
     community_health_worker_name: PersonName | None = None
+    # Readmission link (Stage 15): an earlier OTP admission of the same Patient with an exit.
+    previous_otp_admission_id: UUID | None = None
 
 
 def check_wfh_pair(model, *, partial):
@@ -130,8 +123,8 @@ class OtpAdmissionCreate(OtpAdmissionFields):
     patient_id: UUID
     service_location_id: UUID
     admission_date: date
-    # Defaults to the current Nigerian card; the legacy version is refused by the service.
-    form_version: FormVersion = "ng_fmoh_2010_annex6_otp_card"
+    # Optional; defaults to the Nigerian card, the only valid version (Stage 15, D6).
+    form_version: FormVersionInput = "ng_fmoh_2010_annex6_otp_card"
 
     @model_validator(mode="after")
     def wfh_pair(self):
@@ -167,7 +160,6 @@ class OtpAdmissionFilters(BaseModel):
     patient_id: UUID | None = None
     component_enrollment_id: UUID | None = None
     otp_registration_number: Annotated[str, Field(min_length=1, max_length=100)] | None = None
-    admission_type_code: Annotated[str, Field(min_length=1, max_length=100)] | None = None
     service_location_id: UUID | None = None
     admission_date_from: date | None = None
     admission_date_to: date | None = None
@@ -211,8 +203,6 @@ class OtpAdmissionSummary(BaseModel):
     form_version: FormVersion
     otp_registration_number: str | None
     admission_date: date
-    admission_type: ReferenceChoice | None
-    admission_route: ReferenceChoice | None
     patient: PatientSummary
     episode: OtpEpisodeView
     component_enrollment: OtpEnrollmentView
@@ -221,29 +211,46 @@ class OtpAdmissionSummary(BaseModel):
 
 
 class OtpAdmissionDetail(OtpAdmissionSummary):
+    # Forbid extra keys so a payload carrying the gated exit summary never matches this model.
+    model_config = ConfigDict(extra="forbid")
+
     age_months: int | None
     distance_to_home_hours: Decimal | None
     referral_source: ReferenceChoice | None
-    referrer_name: str | None
-    readmission_relapse: bool | None
-    additional_information: str | None
     bilateral_pitting_oedema: ReferenceChoice | None
     muac_mm: int | None
     weight_kg: Decimal | None
     height_length_cm: Decimal | None
-    wfh_as_recorded: str | None
     wfh_value: Decimal | None
     wfh_reference_standard: WfhStandard | None
     admission_criterion_oedema: bool
     admission_criterion_muac: bool
     admission_criterion_wfh: bool
-    admission_criterion_other: str | None
     card_readmission: bool | None
     card_relapse: bool | None
     card_defaulter: bool | None
     entry_category: ReferenceChoice | None
     entry_subtype: ReferenceChoice | None
     community_health_worker_name: str | None
+    previous_otp_admission_id: UUID | None
+
+
+class OtpExitSummary(BaseModel):
+    """Exit summary on the admission detail, only for holders of otp.exits.read."""
+
+    id: UUID
+    exit_category_code: str
+    exit_category_label: str
+    exit_date: date
+
+
+class OtpAdmissionDetailWithExit(OtpAdmissionDetail):
+    """Admission detail with its exit summary (null while the admission has no exit)."""
+
+    exit: OtpExitSummary | None
+
+
+OtpAdmissionResponse = OtpAdmissionDetailWithExit | OtpAdmissionDetail
 
 
 class OtpAdmissionPage(Page[OtpAdmissionSummary]):

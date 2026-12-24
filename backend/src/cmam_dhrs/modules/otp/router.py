@@ -11,6 +11,7 @@ from cmam_dhrs.modules.otp.schemas import (
     OtpAdmissionDetail,
     OtpAdmissionFilters,
     OtpAdmissionPage,
+    OtpAdmissionResponse,
 )
 from cmam_dhrs.modules.otp.service import OtpAdmissionService
 from cmam_dhrs.shared.pagination import PaginationParams
@@ -48,12 +49,13 @@ async def listing(
     return await service.list(actor, pagination, filters)
 
 
-@router.get("/{admission_id}", response_model=OtpAdmissionDetail)
+@router.get("/{admission_id}", response_model=OtpAdmissionResponse)
 async def detail(admission_id: UUID, actor: CurrentUser, service: Service):
+    """Admission detail; holders of otp.exits.read at the site also get its exit summary."""
     return await service.detail(actor, admission_id)
 
 
-@router.patch("/{admission_id}", response_model=OtpAdmissionDetail)
+@router.patch("/{admission_id}", response_model=OtpAdmissionResponse)
 async def correct(
     admission_id: UUID, body: OtpAdmissionCorrection, actor: CurrentUser, service: Service
 ):

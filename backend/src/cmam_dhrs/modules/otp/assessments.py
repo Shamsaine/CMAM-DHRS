@@ -12,7 +12,6 @@ from cmam_dhrs.modules.otp.assessment_schemas import (
     OtpAssessmentViewWithHiv,
 )
 from cmam_dhrs.modules.otp.exceptions import otp_error
-from cmam_dhrs.modules.otp.forms import require_supported_child_records
 from cmam_dhrs.modules.otp.hiv import HIV_ASSESSMENT_FIELDS, can_read_hiv, hiv_forbidden
 from cmam_dhrs.modules.otp.models import ASSESSMENT_REFERENCES, OtpAdmissionAssessment
 from cmam_dhrs.modules.otp.references import choice, resolve_reference
@@ -126,7 +125,6 @@ class OtpAssessmentService:
             )
             admission, enrollment, episode, patient, _, location = row
             await self.access.require(actor.user.id, CREATE, location.id)
-            require_supported_child_records(admission.form_version)
             hiv_visible = await self._hiv_visible(actor.user.id, location.id, body.model_fields_set)
             if enrollment.ended_on is not None or episode.closed_on is not None:
                 raise otp_error(

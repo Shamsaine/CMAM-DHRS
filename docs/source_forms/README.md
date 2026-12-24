@@ -6,13 +6,15 @@ maps to the CMAM-DHRS data model.
 
 ## Authority
 
-The project is built for Nigeria (decision register D4). Use the sources in this order (D5):
+The project is built for Nigeria only (decision register D4, D6). Use the sources in this order
+(D5):
 
 1. FMoH *National Operational Guidelines for CMAM* (2010) and its annexes.
 2. FMoH *National Guidelines for Inpatient Management of SAM* (2016), for inpatient matters.
 3. Nigerian state or sector SOPs, such as the NE Nigeria Simplified Approaches SOP (2022), only
    where they apply.
-4. Never fall back to the Ethiopian card. Record unanswered questions as open decisions in
+4. Never fall back to the removed Ethiopian card or to generic practice. Record unanswered
+   questions as open decisions in
    [`../decisions/clinical-decision-register.md`](../decisions/clinical-decision-register.md).
 
 ## Nigerian sources (authoritative)
@@ -22,18 +24,25 @@ The project is built for Nigeria (decision register D4). Use the sources in this
 | `NG-FMoH-CMAM-National-Operational-Guidelines-2010.pdf` | Federal Ministry of Health Nigeria, *National Operational Guidelines for Community-Based Management of Acute Malnutrition*, August 2010 | `298907cfcc273cebbe537c14b358fd320762b65af6922d3214c9bd62e5494ab0` | The OTP card (Annex 6), the OTP routine medicines summary (Annex 7), and the `ng_fmoh_cmam_2010` rule set |
 | `NG-FMoH-Inpatient-SAM-Guidelines-2016.pdf` | FMoH *National Guidelines for Inpatient Management of Severe Acute Malnutrition*, 2016 | `3763a7eba82d57d75e7c3c8c9ce0a45bcb4aa82f6d5008d8ca04b8f3a8a1ceb2` | Cross-checking classification boundaries (decision register O1, O9). Nothing is seeded from it. The Stage 14 brief named a `.txt` copy; the repository holds this PDF |
 | `NG-NE-Simplified-Approaches-SOP-2022.pdf` | NE Nigeria *Simplified Approaches for the Treatment of Acute Malnutrition*, SOP, 2022 | `84d06da4d5e8ba6257f569c9e2202483362f313bc954879c1b3fa31c56e5b482` | Cross-checking boundaries (O1, O2). Simplified approaches are not seeded (O21) |
-| `NG-OTP-Card-Annex6-mapping.md` | Stage 14 mapping of the Nigerian OTP card (2010 Annex 6) and Annex 7 | changes with edits | The current OTP form version, `ng_fmoh_2010_annex6_otp_card` |
+| `NG-OTP-Card-Annex6-mapping.md` | Stage 14 mapping of the Nigerian OTP card (2010 Annex 6) and Annex 7, plus the Stage 15 exit mapping (Table 7.2, Annex 5, Annex 9) | changes with edits | The only OTP form version, `ng_fmoh_2010_annex6_otp_card` |
 
 Page references in the mapping and the register give the printed page first and the PDF page in
 brackets, for example "p.36 [27]".
 
-## Legacy sources (frozen, for existing records only)
+## Removed sources
 
-| File | What it is | SHA-256 | Status |
-|---|---|---|---|
-| `OTP-Treatment-and-Follow-up.pdf` | Ethiopian OTP Treatment and Follow-up Card | `9121404a35dfc01240da96c0db232af1528d64ccbefac6d2d0be35669c44e91d` | Legacy form version `et_otp_treatment_followup_card`. Not a source for new fields, values or rules (D4) |
-| `OTP-Treatment-and-Follow-up-mapping.md` | Stage 12 mapping of the card's admission page | changes with edits | Legacy; superseded for new records |
-| `OTP-Follow-up-Stage13-mapping.md` | Stage 13 mapping of the card's follow-up page | changes with edits | Legacy; superseded for new records |
+On 2026-12-20 the MO decided (decision register D6) to remove the Ethiopian OTP card from the
+system completely: CMAM-DHRS is built only for Nigeria and no deployed record depended on it. In
+Stage 15 these files were deleted from this folder:
+
+| File | What it was |
+|---|---|
+| `OTP-Treatment-and-Follow-up.pdf` | Ethiopian OTP Treatment and Follow-up Card (SHA-256 `9121404a35dfc01240da96c0db232af1528d64ccbefac6d2d0be35669c44e91d`) |
+| `OTP-Treatment-and-Follow-up-mapping.md` | Stage 12 mapping of the card's admission page |
+| `OTP-Follow-up-Stage13-mapping.md` | Stage 13 mapping of the card's follow-up page |
+
+The last commit that contains them is `8fe71f6` ("stage 14"); use `git show 8fe71f6:<path>` to
+read them. They are not a source for any field, value or rule.
 
 ## Adding a source
 

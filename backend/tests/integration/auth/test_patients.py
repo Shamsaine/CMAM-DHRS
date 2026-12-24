@@ -98,11 +98,11 @@ async def test_patient_seed_and_system_reference_protection(world):
         assert denied.status_code == 409
     async with w.env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 49
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 53
         )
-        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 49
-        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 32
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 119
+        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 53
+        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 27
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 100
 
 
 async def test_patient_registration_unicode_provenance_caregiver_and_safe_audit(world):
@@ -796,10 +796,10 @@ async def test_stage6_migration_roundtrip_preserves_prior_data_and_audits(world)
         assert {row.id for row in await db.scalars(select(AuditEvent))} == audit_ids
     await w.env.migrate()
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 49
-        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 49
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 53
+        assert await db.scalar(select(func.count()).select_from(RolePermission)) == 53
         assert await db.scalar(select(func.count()).select_from(Patient)) == 0
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 119
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 100
         assert {row.id for row in await db.scalars(select(AuditEvent))} == audit_ids
     async with w.env.database.engine.begin() as connection:
 

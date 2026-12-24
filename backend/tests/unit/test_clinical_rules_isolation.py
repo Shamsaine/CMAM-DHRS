@@ -1,4 +1,4 @@
-"""Stage 14: rule value shapes, module isolation and the HIV/assessment contract."""
+"""Stage 14-15: rule value shapes, module isolation and the HIV/assessment contract."""
 
 import ast
 import hashlib
@@ -14,8 +14,13 @@ from cmam_dhrs.modules.otp.hiv import HIV_ASSESSMENT_FIELDS, HIV_MEDICATION_CODE
 SRC = Path(__file__).resolve().parents[2] / "src" / "cmam_dhrs"
 REPO = Path(__file__).resolve().parents[3]
 # Only the API router (to serve the endpoints) and the metadata registry (so Alembic sees the
-# tables) may import the clinical_rules package. No workflow may read rule values in Stage 14.
+# tables) may import the clinical_rules package.
 ALLOWED_IMPORTERS = {"api/v1/router.py", "db/metadata.py"}
+# Stage 15: exactly one workflow module may read rule values, and only through one narrow,
+# display-only function (hints next to the OTP exit and readmission forms).
+DISPLAY_CONSUMER = "modules/otp/guidance.py"
+DISPLAY_MODULE = "cmam_dhrs.modules.clinical_rules.display"
+DISPLAY_FUNCTION = "get_values_for_display"
 RULE_TABLE_NAMES = ("clinical_rule_values", "clinical_rule_sets", "ClinicalRuleValue")
 
 
@@ -101,25 +106,60 @@ def test_seed_values_match_their_declared_types():
     )
 
 
+def _clinical_rules_imports(source):
+    """(module, imported names) of every import statement that touches clinical_rules."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            if any("clinical_rules" in name for name in names):
+                found.append((node.module, tuple(a.name for a in node.names)))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if "clinical_rules" in alias.name:
+                    found.append((alias.name, ()))
+    return found
+
+
 def test_no_module_outside_clinical_rules_imports_or_reads_rule_values():
     offenders = []
+    display_consumers = set()
     for path in SRC.rglob("*.py"):
         relative = path.relative_to(SRC).as_posix()
         if relative.startswith("modules/clinical_rules/"):
             continue
         source = path.read_text(encoding="utf-8")
-        for node in ast.walk(ast.parse(source)):
-            names = []
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
-            elif isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            if any("clinical_rules" in name for name in names):
-                if relative not in ALLOWED_IMPORTERS:
+        for module, names in _clinical_rules_imports(source):
+            if module == DISPLAY_MODULE:
+                display_consumers.add(relative)
+            if relative == DISPLAY_CONSUMER:
+                if (module, names) != (DISPLAY_MODULE, (DISPLAY_FUNCTION,)):
                     offenders.append(relative)
+            elif relative not in ALLOWED_IMPORTERS or module == DISPLAY_MODULE:
+                offenders.append(relative)
         if any(name in source for name in RULE_TABLE_NAMES):
             offenders.append(relative)
     assert offenders == []
+    assert display_consumers == {DISPLAY_CONSUMER}
+
+
+@pytest.mark.parametrize(
+    ("relative", "source", "allowed"),
+    [
+        (DISPLAY_CONSUMER, f"from {DISPLAY_MODULE} import {DISPLAY_FUNCTION}\n", True),
+        (DISPLAY_CONSUMER, f"from {DISPLAY_MODULE} import DisplayRuleSet\n", False),
+        (DISPLAY_CONSUMER, "from cmam_dhrs.modules.clinical_rules.models import X\n", False),
+        (DISPLAY_CONSUMER, "import cmam_dhrs.modules.clinical_rules.display\n", False),
+        ("modules/otp/exits.py", f"from {DISPLAY_MODULE} import {DISPLAY_FUNCTION}\n", False),
+    ],
+)
+def test_display_consumer_rule_is_exact(relative, source, allowed):
+    imports = _clinical_rules_imports(source)
+    ok = all(
+        relative == DISPLAY_CONSUMER and (module, names) == (DISPLAY_MODULE, (DISPLAY_FUNCTION,))
+        for module, names in imports
+    )
+    assert ok is allowed
 
 
 def test_hiv_fields_are_only_on_the_gated_view():

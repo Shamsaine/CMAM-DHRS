@@ -1,4 +1,3 @@
-import hashlib
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -18,7 +17,6 @@ from cmam_dhrs.modules.otp.visit_schemas import (
 from cmam_dhrs.modules.otp.visits import VISIT_REFERENCES
 
 SOURCE_FORMS = Path(__file__).resolve().parents[3] / "docs" / "source_forms"
-PDF_SHA256 = "9121404a35dfc01240da96c0db232af1528d64ccbefac6d2d0be35669c44e91d"
 ROUTES = {
     "/api/v1/otp/admissions/{admission_id}/visits": {"get", "post"},
     "/api/v1/otp/visits/{visit_id}": {"get", "patch"},
@@ -65,6 +63,13 @@ def test_visit_table_belongs_to_admission_without_duplicated_linkage():
             "is_final",
             "weight_gain",
             "muac_cm",
+            # Removed with D6 (Stage 15): the earlier card's visit columns.
+            "week_number",
+            "anaemia_palmar_pallor_as_recorded",
+            "skin_infection",
+            "action_needed",
+            "other_medication",
+            "wfh_as_recorded",
         }
         & columns
     )
@@ -72,12 +77,13 @@ def test_visit_table_belongs_to_admission_without_duplicated_linkage():
     assert targets["otp_admission_id"] == ("otp_admissions.id", "RESTRICT")
     for column in ("bilateral_pitting_oedema_id", "rutf_test_id", "visit_outcome_id"):
         assert targets[column] == ("reference_values.id", "RESTRICT")
-    # Neither the week marker nor the date is unique: several columns may share them.
+    # Neither the visit number nor the date is unique: several columns may share them.
     assert not [c for c in table.constraints if isinstance(c, UniqueConstraint)]
     assert not [index for index in table.indexes if index.unique]
     assert table.c.visit_date.nullable is False
-    # The form gives no Y/N for anaemia / palmar pallor, so it is not a boolean.
-    assert not isinstance(table.c.anaemia_palmar_pallor_as_recorded.type, Boolean)
+    # The Nigerian card ticks palmar pallor / anaemia and superficial infection.
+    assert isinstance(table.c.palmar_pallor_anaemia.type, Boolean)
+    assert isinstance(table.c.superficial_infection.type, Boolean)
 
 
 def test_requests_reject_linkage_and_only_require_visit_date():
@@ -97,17 +103,21 @@ def test_requests_reject_linkage_and_only_require_visit_date():
     required = {name for name, f in OtpVisitCreate.model_fields.items() if f.is_required()}
     assert required == {"visit_date"}
     assert set(VISIT_REFERENCES) == set(VISIT_REFERENCE_FIELDS)
-    body = OtpVisitCreate(visit_date="2025-03-03", week_number=30, temperature_c="37.5")
-    assert body.week_number == 30 and body.temperature_c == Decimal("37.5")
+    body = OtpVisitCreate(visit_date="2025-03-03", visit_number=30, temperature_c="37.5")
+    assert body.visit_number == 30 and body.temperature_c == Decimal("37.5")
     for invalid in (
-        {"week_number": -1},
-        {"week_number": "1"},
+        {"visit_number": 0},
+        {"visit_number": -1},
+        {"visit_number": "1"},
+        {"week_number": 1},
+        {"wfh_as_recorded": "-2.9"},
         {"temperature_c": "nan"},
         {"temperature_c": "37.55"},
         {"muac_mm": -1},
         {"muac_mm": "117"},
         {"muac_cm": "11.7"},
-        {"anaemia_palmar_pallor_as_recorded": False},
+        {"anaemia_palmar_pallor_as_recorded": "Faint"},
+        {"palmar_pallor_anaemia": "maybe"},
     ):
         with pytest.raises(ValidationError):
             OtpVisitCreate(visit_date="2025-03-03", **invalid)
@@ -123,17 +133,10 @@ def test_visit_permissions_and_events_are_registered():
     assert EventCode.OTP_VISIT_CORRECTED == "OTP.VISIT_CORRECTED"
 
 
-def test_source_form_is_unchanged_and_mapping_preserves_the_legend():
-    pdf = SOURCE_FORMS / "OTP-Treatment-and-Follow-up.pdf"
-    assert hashlib.sha256(pdf.read_bytes()).hexdigest() == PDF_SHA256
-    mapping = (SOURCE_FORMS / "OTP-Follow-up-Stage13-mapping.md").read_text(encoding="utf-8")
-    for label in (
-        "OK = Continue",
-        "DF = Defaulter",
-        "Defaulter (Absent for 2 consecutive visits and confirmed by a home visit)",
-        "HV = Home visit",
-        "Week: ADM (=0), 1-16",
-        "Anaemia / palmar pallor",
-    ):
+def test_nigerian_mapping_keeps_the_legend_and_records_d6():
+    mapping = (SOURCE_FORMS / "NG-OTP-Card-Annex6-mapping.md").read_text(encoding="utf-8")
+    for label in ("A = Absent", "X = Died", "R = Recovered", "NR = Non-recovered", "D6"):
         assert label in mapping
-    assert (SOURCE_FORMS / "OTP-Treatment-and-Follow-up-mapping.md").exists()
+    # Stage 15 (D6): the table of earlier-card fields gave way to a one-paragraph note.
+    assert "Ethiopian-card fields with no Nigerian equivalent" not in mapping
+    assert not (SOURCE_FORMS / "OTP-Follow-up-Stage13-mapping.md").exists()

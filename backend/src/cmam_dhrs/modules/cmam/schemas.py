@@ -63,3 +63,10 @@ class EpisodePage(Page[EpisodeSummary]):
 
 class EnrollmentPage(Page[EnrollmentSummary]):
     pass
+
+
+class EpisodeClose(BaseModel):
+    """Manual closure of an Episode left open with no active enrollment (Stage 15)."""
+
+    model_config = ConfigDict(extra="forbid")
+    closed_on: date

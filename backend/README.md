@@ -1589,12 +1589,13 @@ evidence.
 ## Stage 12 - OTP admission and outpatient care enrollment
 
 Stage 12 admits an existing Patient to the existing `outpatient_care` programme component and
-records the admission section of the OTP Treatment and Follow-up Card. The card is preserved
-unmodified at [docs/source_forms/OTP-Treatment-and-Follow-up.pdf](../docs/source_forms/OTP-Treatment-and-Follow-up.pdf).
-Every page 1 and page 2 label is mapped, implemented or deferred, in
-[docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md](../docs/source_forms/OTP-Treatment-and-Follow-up-mapping.md).
-The card is field-mapping evidence; it uses Ethiopian administrative terms and is not approved
-current Nigerian programme policy.
+records the admission section of the card used at the time.
+
+> **Superseded (Stage 15, decision D6).** Stage 12 was built on a non-Nigerian card. That card,
+> its mapping documents, its fields and its value lists were removed in Stage 15; the Nigerian
+> Annex 6 card is the only OTP card. The text below is kept as history of what Stage 12 built.
+> The removed files are listed under "Removed sources" in
+> [docs/source_forms/README.md](../docs/source_forms/README.md).
 
 `OtpAdmission` (`otp_admissions`) belongs to exactly one `ComponentEnrollment`
 (unique `component_enrollment_id`, `ON DELETE RESTRICT`). Patient, Episode, admission date
@@ -1654,9 +1655,12 @@ approved). Open stakeholder decisions are listed in the mapping document and
 Stage 13 records the page 2 follow-up grid of the OTP Treatment and Follow-up Card. Each
 recorded column is one `OtpFollowUpVisit` (`otp_follow_up_visits`), owned by one `OtpAdmission`
 (`otp_admission_id`, `ON DELETE RESTRICT`, many visits per admission). The Patient, Episode,
-enrollment and OTP Site are derived through the admission and not duplicated. The source PDF is
-unchanged; the page 2 field mapping and open decisions are in
-[docs/source_forms/OTP-Follow-up-Stage13-mapping.md](../docs/source_forms/OTP-Follow-up-Stage13-mapping.md).
+enrollment and OTP Site are derived through the admission and not duplicated.
+
+> **Superseded (Stage 15, decision D6).** The card-specific visit fields below (`week_number`,
+> MUAC in cm, the WFH text, the old outcome legend and RUTF test values) were replaced in Stage 14
+> and removed in Stage 15. The current visit fields are listed under Stage 14, "Nigerian
+> follow-up fields". The lifecycle rule that a visit outcome has no effect still holds.
 
 Only `visit_date` is required. It may not precede the admission date
 (`ComponentEnrollment.enrolled_on`) or be in the future (400 `OTP_VISIT_DATE_INVALID`). All other
@@ -1707,8 +1711,8 @@ their checksums are indexed in
 [docs/source_forms/NG-OTP-Card-Annex6-mapping.md](../docs/source_forms/NG-OTP-Card-Annex6-mapping.md),
 and every open clinical or programme question is in
 [docs/decisions/clinical-decision-register.md](../docs/decisions/clinical-decision-register.md).
-The Ethiopian card is kept only as a frozen legacy version, so existing records stay readable and
-correctable.
+Stage 14 kept the earlier card as a frozen version; Stage 15 removed it (decision D6), so the
+Nigerian card is now the only OTP card.
 
 ### BREAKING: OTP MUAC is whole millimetres
 
@@ -1728,18 +1732,12 @@ Every OTP admission has a `form_version`:
 
 | Version | Status |
 |---|---|
-| `ng_fmoh_2010_annex6_otp_card` | Current; the default for new admissions |
-| `et_otp_treatment_followup_card` | Legacy and frozen. All admissions that existed before Stage 14 were backfilled to it. Creating a new one is refused: 409 `OTP_FORM_VERSION_RETIRED` |
+| `ng_fmoh_2010_annex6_otp_card` | Current and, since Stage 15, the only version |
 
-Visits, assessments and treatment records inherit their admission's version. Fields and value
-lists are validated against that version:
-
-- A field that exists only on the other card is refused: 400 `OTP_FIELD_NOT_ON_FORM_VERSION`.
-- A code from the other card's value list is refused: 400 `OTP_REFERENCE_VALUE_INVALID`.
-
-Legacy records keep their Ethiopian value lists for corrections. Assessments and treatment records
-exist only for Nigerian admissions: 409 `OTP_FORM_VERSION_UNSUPPORTED`. The admission list can be
-filtered by `form_version`.
+Stage 14 also kept the earlier card as a legacy version with its own fields and value lists. Stage
+15 removed that version and its error paths (decision D6); see "Stage 15" below for the current
+`form_version` rules. A code that is not on a Nigerian value list is refused: 400
+`OTP_REFERENCE_VALUE_INVALID`. The admission list can be filtered by `form_version`.
 
 ### Nigerian admission fields
 
@@ -1755,12 +1753,13 @@ filtered by `form_version`.
     from the other.
 - **Oedema** uses `ng_otp_oedema_grade` (+, ++, +++).
 - **Weight-for-height:** `wfh_value` with `wfh_reference_standard`, as in SFP; both must be given
-  together. `wfh_as_recorded` is kept.
+  together. (`wfh_as_recorded` was removed from OTP in Stage 15.)
 - **Community health worker:** `community_health_worker_name`.
 - **Caregiver** identity stays linked through the Patient and is not copied onto the admission.
 
-The legacy-only admission fields are: referrer name, admission type, admission route,
-readmission/relapse, additional information and admission criterion "other".
+The fields that existed only on the earlier card (referrer name, admission type, admission
+route, readmission/relapse, additional information, admission criterion "other") were removed in
+Stage 15.
 
 ### Nigerian follow-up fields
 
@@ -1887,7 +1886,7 @@ The downgrade refuses to run while any of these exist:
 
 - a Nigerian-card admission, assessment or treatment;
 - a visit with Nigerian-card fields;
-- a MUAC value too large for the legacy column;
+- a MUAC value too large for the Stage 13 `muac_cm` column;
 - a rule set other than the seed, a changed seed, or clinical-rule audit history.
 
 Otherwise it restores the Stage 13 schema and data exactly.
@@ -1907,11 +1906,166 @@ arrives, SFP can reuse the same pattern without changing the OTP code:
    values with `component_code = supplementary_feeding`. The rule tables need no schema change
    for this; a test creates such a value.
 
-### Deferred workflow inventory (updated for Stages 15-17)
+### Deferred workflow inventory (Stage 14 view)
+
+The Stage 14 inventory is superseded by the one at the end of the Stage 15 section.
+
+## Stage 15 - OTP exit, episode closure and readmission (and D6 card removal)
+
+Stage 15 has two parts. Part A removes the earlier non-Nigerian OTP card completely (decision D6,
+2026-12-20). Part B records OTP exits, closes CMAM Episodes and links readmissions. The exit
+sources are mapped in
+[docs/source_forms/NG-OTP-Card-Annex6-mapping.md](../docs/source_forms/NG-OTP-Card-Annex6-mapping.md)
+("Exit and readmission (Stage 15)"). Defaults chosen without a source are P1-P8, and new open items
+are O25-O32, in the
+[decision register](../docs/decisions/clinical-decision-register.md). Evidence is in
+[STAGE15_VERIFICATION.md](STAGE15_VERIFICATION.md).
+
+### BREAKING: earlier card removed (Part A)
+
+- **Removed request and response fields.** On admissions: `referrer_name`,
+  `admission_type_code`, `admission_route_code`, `readmission_relapse`, `additional_information`,
+  `admission_criterion_other`. On admissions and visits: `wfh_as_recorded`. On visits:
+  `week_number` and the other fields that existed only on the earlier card. Sending any of them now
+  returns 422 (unknown field). SFP is unaffected: it never had a `wfh_as_recorded` column.
+- **Removed error codes:** `OTP_FORM_VERSION_RETIRED`, `OTP_FORM_VERSION_UNSUPPORTED`,
+  `OTP_FIELD_NOT_ON_FORM_VERSION`.
+- **`form_version`** stays in every admission response and remains a list filter, with one
+  value: `ng_fmoh_2010_annex6_otp_card`. On create it is optional and defaults to that value; any
+  other value returns 400 `OTP_FORM_VERSION_INVALID`. As a list filter, another value is 422.
+- **Removed value lists:** the six reference sets used only by the earlier card (23 values).
+- **Removed documents:** the earlier card's PDF and its two mapping documents. They are listed under
+  "Removed sources" in [docs/source_forms/README.md](../docs/source_forms/README.md) and can be
+  recovered from git history (last present in commit `8fe71f6`).
+- A test fails if the earlier card's version label appears anywhere outside the historical
+  migrations and the Part A migration.
+
+Migration `7c3e5d19a2b8` (parent `5e7c2a91d4f3`) drops those columns, checks and value lists. Its
+upgrade **refuses** to run while any admission still carries the earlier card's version, any row
+holds a value in a removed column, or any row references a removed value; the message lists row
+IDs only, never values. Its downgrade restores the columns, checks and seeds exactly, with the
+same deterministic IDs.
+
+### OTP exit (Part B)
+
+One `otp_exit_records` row per admission (unique `otp_admission_id`). The exit category uses the
+new `ng_otp_exit_category` reference set, the four Table 7.2 categories (2010 guideline, p.66):
+
+| Code | Label | Table 7.2 definition |
+|---|---|---|
+| `recovered` | Recovered | Meet the discharge criteria |
+| `died` | Death | Died during treatment in OTP or during transit to SC |
+| `defaulter` | Defaulter | Absent during three consecutive visits (declared DEFAULTER at third absence) |
+| `non_recovered` | Non recovered | Did not meet the discharge recovered criteria after four months in treatment |
+
+Transfers are not exits ("Transfers between services have not been discharged from therapeutic
+care"); they are Stage 16 work. Other fields are optional: `final_visit_id` (a visit of the same
+admission), `discharge_rutf_sachets`, `referred_to_sfp`, `cause_of_death_as_recorded` (died only)
+and `default_reason_as_recorded` (defaulter only); a field on the wrong category returns 400
+`OTP_EXIT_FIELD_NOT_ALLOWED`. The exit date may not precede the admission or the latest visit, or
+be in the future (400 `OTP_EXIT_DATE_INVALID`).
+
+**Staff choose the category.** Nothing is derived or validated from clinical rules (P1). If the
+final visit's recorded outcome differs from the exit category, the exit is still saved and the
+response carries a `FINAL_VISIT_OUTCOME_DIFFERS` hint. Recording a death does not change the
+Patient record (P8).
+
+In one transaction, recording an exit:
+
+1. takes the Patient lock and the exclusive Episode lock;
+2. requires an active `outpatient_care` enrollment (409 `OTP_EXIT_ENROLLMENT_ENDED`) and no
+   existing exit (409 `OTP_EXIT_ALREADY_EXISTS`);
+3. ends the enrollment on the exit date;
+4. **closes the CMAM Episode on the exit date if no other enrollment of the Episode is active**
+   (P2). If one is (for example an SFP enrollment), the Episode stays open and
+   `episode_closed_by_exit` is false;
+5. writes `OTP.EXIT_RECORDED`.
+
+After an exit, new visits, assessments and treatment records are refused (409, enrollment ended);
+corrections of existing records remain allowed. There is **no undo and no DELETE** (P6).
+
+**Correction** (`expected_updated_at`, stale: 409 `OTP_EXIT_VERSION_CONFLICT`) may change the
+category, date and optional fields. Changing the date also moves the enrollment end date and,
+when this exit closed the Episode, the Episode close date (`CMAM.EPISODE_CLOSE_DATE_CORRECTED`).
+The date may not move after a later OTP admission of the same Patient, or after an Episode
+closure made by another workflow.
+
+### Manual Episode closure
+
+`POST /api/v1/cmam/episodes/{episode_id}/close` with body `{"closed_on": "YYYY-MM-DD"}` closes an
+Episode that has no active enrollment, for example one left open after an SFP exit (O25). It
+needs `cmam.episodes.close` at the Episode's opening location or an enrollment's location.
+Errors: 409 `CMAM_EPISODE_ALREADY_CLOSED`, 409 `CMAM_ACTIVE_ENROLLMENTS_REMAIN`, 400
+`CMAM_EPISODE_DATE_INVALID` (before the opening date, before an enrollment end, or in the
+future). Closed Episodes are never reopened.
+
+### Readmission
+
+A new OTP admission is a new admission, in a new Episode when the earlier one is closed (P3, P4):
+
+- Its date must be on or after the Patient's latest OTP exit date (400
+  `OTP_ADMISSION_BEFORE_PREVIOUS_EXIT`); the same day is allowed (O29).
+- `previous_otp_admission_id` optionally links the earlier admission (self-FK, `ON DELETE
+  RESTRICT`). It must be the same Patient's admission, have an exit, and that exit must not be
+  after the new admission date (400 `OTP_PREVIOUS_ADMISSION_INVALID`).
+- With entry sub-type `relapse`, the linked exit must be `recovered`; with
+  `returned_defaulter`, it must be `defaulter` (400 `OTP_PREVIOUS_EXIT_CATEGORY_MISMATCH`).
+- The relapse and returned-defaulter time windows are **not enforced**, and the card ticks
+  (`card_readmission`, `card_relapse`, `card_defaulter`) are record-only (P5, O13).
+
+### Endpoints added
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions/{admission_id}/exit` | `otp.exits.create` at the OTP Site |
+| GET | `/api/v1/otp/admissions/{admission_id}/exit` | `otp.exits.read` |
+| GET | `/api/v1/otp/exits/{exit_id}` | `otp.exits.read` |
+| PATCH | `/api/v1/otp/exits/{exit_id}` | `otp.exits.read` and `otp.exits.correct` |
+| GET | `/api/v1/otp/patients/{patient_id}/admissions-history` | `otp.admissions.read` (paginated, newest first) |
+| GET | `/api/v1/otp/guidance/exit` | `otp.exits.read` (global or at any location) |
+| GET | `/api/v1/otp/guidance/readmission` | `otp.admissions.read` (global or at any location) |
+| POST | `/api/v1/cmam/episodes/{episode_id}/close` | `cmam.episodes.close` |
+
+- **Admission detail** includes an `exit` summary only when the caller holds `otp.exits.read` at
+  the site; otherwise the key is absent.
+- **History** lists the admissions the caller can read, with the Episode status, enrollment
+  status, previous-admission link and `days_since_previous_exit`. The exit category appears only
+  where the caller may read exits (`exit_visible`).
+- **Guidance** returns rule values from the clinical rule set in force verbatim, with their
+  sources and a note that they were not applied to the child. It is the only consumer of
+  `clinical_rules.display.get_values_for_display` (see
+  [docs/clinical-rules.md](../docs/clinical-rules.md)). It returns no values when no set is in
+  force.
+
+### Permissions, audit and migration
+
+New permissions, granted only to `system_administrator`: `otp.exits.read/create/correct` and
+`cmam.episodes.close`. There are now 53 permissions.
+
+Audit events `OTP.EXIT_RECORDED`, `OTP.EXIT_CORRECTED` and `CMAM.EPISODE_CLOSE_DATE_CORRECTED`
+carry identifiers, whether the Episode was closed, and changed field names only. They **never** carry the
+exit category (it reveals a death), cause of death, default reason, any free text, clinical
+values or HIV data. Manual closure records the existing `CMAM.EPISODE_CLOSED` event.
+
+Migration `9d41f6b2c7e3` (parent `7c3e5d19a2b8`) adds `otp_exit_records`,
+`otp_admissions.previous_otp_admission_id`, the exit category set (deterministic IDs, refuses
+conflicting data), the four permissions and the three audit event codes. Its downgrade refuses
+while any of these exist: Episodes closed by an OTP exit, readmission links, Stage 15 exit or
+close-date audit history, or exit records.
+
+### SFP is unchanged
+
+An SFP exit still ends only the SFP enrollment and never closes the Episode (a test proves it).
+Such Episodes can be closed manually. SFP could adopt automatic closing later without a schema
+change by calling the same `CmamService` helpers inside its exit transaction:
+`lock_for_episode_closure` up front, then `has_active_enrollment` and `close_episode` after
+ending the enrollment, recording whether it closed the Episode, as `OtpExitService.create` does.
+That needs a stakeholder decision first (O25).
+
+### Deferred workflow inventory (updated for Stages 16-17)
 
 | Stage | Workflow |
 |---|---|
-| 15 | OTP exit and discharge records; ending OTP enrollments and closing CMAM episodes; readmission, relapse and returned-defaulter lifecycle, including the meaning of the card's "Readmission" tick. Visit outcomes recorded in Stage 14 have no lifecycle effect until then. |
-| 16 | Referral and transfer, transfer in and out, refusal of transfer, missing patients. |
-| 17 | Applying clinical rules: classification, admission and discharge criteria, absentee, defaulter and non-recovered detection, home-visit records and triggers, alerts and advisory warnings, RUTF ration calculation, dose checks, visit cadence. Import of the WHO 2006 weight-for-height tables (Annex 14) and z-score calculation. |
-| Not scheduled | Inpatient and stabilisation care (O9); SFP alignment with Nigerian sources and TSFP forms (O10); simplified approaches (O21); a community health worker register and a physical address (O5, O20); RUTF inventory and supply; tally sheets and reporting; new operational roles; offline synchronisation; frontend and PWA. |
+| 16 | Referral and transfer, transfer in and out (transfers are not exits), refusal of transfer, missing patients. |
+| 17 | Applying clinical rules: classification, admission and discharge criteria, choosing or checking the exit category, relapse and returned-defaulter windows, absentee, defaulter and non-recovered detection, home-visit records and triggers, alerts and advisory warnings, RUTF ration calculation, dose checks, visit cadence. Import of the WHO 2006 weight-for-height tables (Annex 14) and z-score calculation. |
+| Not scheduled | Undoing an exit or reopening an Episode (P6); a patient-level deceased status (P8); SFP automatic Episode closing (O25); relapse registration suffixes (O27); inpatient and stabilisation care (O9); SFP alignment with Nigerian sources and TSFP forms (O10); simplified approaches (O21); a community health worker register and a physical address (O5, O20); RUTF inventory and supply; tally sheets and reporting; new operational roles; offline synchronisation; frontend and PWA. |

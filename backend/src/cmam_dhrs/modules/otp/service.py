@@ -11,35 +11,40 @@ from cmam_dhrs.modules.cmam.service import CmamService
 from cmam_dhrs.modules.locations.models import Location
 from cmam_dhrs.modules.otp.exceptions import otp_error
 from cmam_dhrs.modules.otp.forms import (
-    ADMISSION_ONLY_ON,
     ADMISSION_REFERENCES,
     ENTRY_SUBTYPE_CATEGORY,
-    LEGACY,
-    RETIRED,
-    reject_other_version_fields,
+    require_form_version,
 )
-from cmam_dhrs.modules.otp.models import OtpAdmission
+from cmam_dhrs.modules.otp.models import OtpAdmission, OtpExitRecord
+from cmam_dhrs.modules.otp.readmission import (
+    check_admission_after_previous_exit,
+    check_previous_link,
+)
 from cmam_dhrs.modules.otp.references import resolve_reference
 from cmam_dhrs.modules.otp.schemas import (
     OtpAdmissionCorrection,
     OtpAdmissionCreate,
     OtpAdmissionDetail,
+    OtpAdmissionDetailWithExit,
     OtpAdmissionFilters,
     OtpAdmissionPage,
     OtpAdmissionSummary,
     OtpEnrollmentView,
     OtpEpisodeView,
+    OtpExitSummary,
     ReferenceChoice,
 )
 from cmam_dhrs.modules.patients.access import visible_patient_predicate
 from cmam_dhrs.modules.patients.models import Patient
 from cmam_dhrs.modules.patients.schemas import PatientSummary
+from cmam_dhrs.modules.reference_data.models import ReferenceValue
 from cmam_dhrs.shared.datetime import utc_now
 from cmam_dhrs.shared.pagination import PaginationParams
 
 READ = "otp.admissions.read"
 CREATE = "otp.admissions.create"
 CORRECT = "otp.admissions.correct"
+EXITS_READ = "otp.exits.read"
 COMPONENT_CODE = "outpatient_care"
 # API field -> (model relationship attribute, reference set per form version).
 REFERENCES = ADMISSION_REFERENCES
@@ -59,9 +64,7 @@ class OtpAdmissionService:
         self.cmam = CmamService(db)
 
     async def _reference(self, field, code, form_version):
-        return await resolve_reference(
-            self.db, field, code, REFERENCES[field][1].get(form_version), form_version
-        )
+        return await resolve_reference(self.db, field, code, REFERENCES[field][1][form_version])
 
     @staticmethod
     def _check_entry(category, subtype):
@@ -127,8 +130,6 @@ class OtpAdmissionService:
             "form_version": admission.form_version,
             "otp_registration_number": admission.otp_registration_number,
             "admission_date": enrollment.enrolled_on,
-            "admission_type": _choice(admission.admission_type),
-            "admission_route": _choice(admission.admission_route),
             "patient": PatientSummary.model_validate(patient),
             "episode": OtpEpisodeView(
                 id=episode.id,
@@ -159,27 +160,46 @@ class OtpAdmissionService:
             age_months=admission.age_months,
             distance_to_home_hours=admission.distance_to_home_hours,
             referral_source=_choice(admission.referral_source),
-            referrer_name=admission.referrer_name,
-            readmission_relapse=admission.readmission_relapse,
-            additional_information=admission.additional_information,
             bilateral_pitting_oedema=_choice(admission.bilateral_pitting_oedema),
             muac_mm=admission.muac_mm,
             weight_kg=admission.weight_kg,
             height_length_cm=admission.height_length_cm,
-            wfh_as_recorded=admission.wfh_as_recorded,
             wfh_value=admission.wfh_value,
             wfh_reference_standard=admission.wfh_reference_standard,
             admission_criterion_oedema=admission.admission_criterion_oedema,
             admission_criterion_muac=admission.admission_criterion_muac,
             admission_criterion_wfh=admission.admission_criterion_wfh,
-            admission_criterion_other=admission.admission_criterion_other,
             card_readmission=admission.card_readmission,
             card_relapse=admission.card_relapse,
             card_defaulter=admission.card_defaulter,
             entry_category=_choice(admission.entry_category),
             entry_subtype=_choice(admission.entry_subtype),
             community_health_worker_name=admission.community_health_worker_name,
+            previous_otp_admission_id=admission.previous_otp_admission_id,
         )
+
+    async def _gated_detail(self, user_id, row):
+        """Admission detail plus its exit summary for holders of otp.exits.read at the site."""
+        admission, *_, location = row
+        if EXITS_READ not in await self.access.repo.effective_permissions(user_id, location.id):
+            return self._detail(row)
+        exit_row = (
+            await self.db.execute(
+                select(OtpExitRecord, ReferenceValue)
+                .join(ReferenceValue, ReferenceValue.id == OtpExitRecord.exit_category_id)
+                .where(OtpExitRecord.otp_admission_id == admission.id)
+            )
+        ).first()
+        summary = None
+        if exit_row is not None:
+            record, category = exit_row
+            summary = OtpExitSummary(
+                id=record.id,
+                exit_category_code=category.code,
+                exit_category_label=category.label,
+                exit_date=record.exit_date,
+            )
+        return OtpAdmissionDetailWithExit(**self._detail(row).model_dump(), exit=summary)
 
     async def _read_predicates(self, user_id):
         patient_predicate = await visible_patient_predicate(self.access, user_id)
@@ -206,12 +226,7 @@ class OtpAdmissionService:
     async def create(self, actor, body: OtpAdmissionCreate):
         async with self.access.scoped_mutation(actor):
             await self.access.require(actor.user.id, CREATE, body.service_location_id)
-            if body.form_version in RETIRED:
-                raise otp_error(
-                    "OTP_FORM_VERSION_RETIRED",
-                    "New OTP admissions use the Nigerian OTP card; the legacy card is retired.",
-                )
-            reject_other_version_fields(body.form_version, body.model_dump(), ADMISSION_ONLY_ON)
+            require_form_version(body.form_version)
             patient = await self._visible_patient(actor.user.id, body.patient_id)
             if body.admission_date > utc_now().date():
                 raise otp_error(
@@ -238,6 +253,19 @@ class OtpAdmissionService:
                 for field in REFERENCES
             }
             self._check_entry(references["entry_category_code"], references["entry_subtype_code"])
+            # Readmission (Stage 15): never before the Patient's latest OTP exit; a linked earlier
+            # admission must satisfy the Table 4.2 definition of the entry sub-type.
+            await check_admission_after_previous_exit(self.db, patient.id, body.admission_date)
+            subtype = references["entry_subtype_code"]
+            await check_previous_link(
+                self.db,
+                patient_id=patient.id,
+                admission_id=None,
+                admission_date=body.admission_date,
+                previous_id=body.previous_otp_admission_id,
+                subtype_code=subtype.code if subtype else None,
+                read_predicates=await self._read_predicates(actor.user.id),
+            )
 
             # Shared Stage 7 lifecycle: reuse the open Episode or open one, then start the
             # outpatient_care enrollment. Its rules (one active enrollment per component per
@@ -304,11 +332,6 @@ class OtpAdmissionService:
                 conditions.append(
                     OtpAdmission.otp_registration_number == filters.otp_registration_number.strip()
                 )
-            if filters.admission_type_code is not None:
-                value = await self._reference(
-                    "admission_type_code", filters.admission_type_code, LEGACY
-                )
-                conditions.append(OtpAdmission.admission_type_id == value.id)
             if filters.form_version is not None:
                 conditions.append(OtpAdmission.form_version == filters.form_version)
             if filters.service_location_id is not None:
@@ -346,7 +369,8 @@ class OtpAdmissionService:
 
     async def detail(self, actor, admission_id):
         async with self.db.begin():
-            return self._detail(await self._visible_record(actor.user.id, admission_id))
+            row = await self._visible_record(actor.user.id, admission_id)
+            return await self._gated_detail(actor.user.id, row)
 
     async def correct(self, actor, admission_id, body: OtpAdmissionCorrection):
         async with self.access.scoped_mutation(actor):
@@ -360,9 +384,6 @@ class OtpAdmissionService:
                 )
             changes = body.model_dump(exclude_unset=True)
             changes.pop("expected_updated_at")
-            # Legacy records stay correctable with their original fields and value lists;
-            # a stored Ethiopian value is never reinterpreted as a Nigerian one.
-            reject_other_version_fields(admission.form_version, changes, ADMISSION_ONLY_ON)
             changed_fields = []
             for field in REFERENCES:
                 if field not in changes:
@@ -374,12 +395,24 @@ class OtpAdmissionService:
                     setattr(admission, attribute, value)
                     changed_fields.append(field)
             self._check_entry(admission.entry_category, admission.entry_subtype)
+            if "previous_otp_admission_id" in changes or "entry_subtype_code" in changed_fields:
+                await check_previous_link(
+                    self.db,
+                    patient_id=patient.id,
+                    admission_id=admission.id,
+                    admission_date=enrollment.enrolled_on,
+                    previous_id=changes.get(
+                        "previous_otp_admission_id", admission.previous_otp_admission_id
+                    ),
+                    subtype_code=admission.entry_subtype.code if admission.entry_subtype else None,
+                    read_predicates=await self._read_predicates(actor.user.id),
+                )
             for field, value in changes.items():
                 if getattr(admission, field) != value:
                     setattr(admission, field, value)
                     changed_fields.append(field)
             if not changed_fields:
-                return self._detail(row)
+                return await self._gated_detail(actor.user.id, row)
             admission.updated_at = utc_now()
             await self.db.flush()
             await self.audit.record_event(
@@ -397,4 +430,5 @@ class OtpAdmissionService:
                     "changed_fields": sorted(changed_fields),
                 },
             )
-            return self._detail(await self._visible_record(actor.user.id, admission.id))
+            row = await self._visible_record(actor.user.id, admission.id)
+            return await self._gated_detail(actor.user.id, row)

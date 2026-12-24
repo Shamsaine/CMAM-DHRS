@@ -459,6 +459,7 @@ async def test_migration_downgrade_upgrade_and_indexes(auth_env):
             "otp_follow_up_visits",
             "otp_admission_assessments",
             "otp_treatment_records",
+            "otp_exit_records",
             "clinical_rule_sets",
             "clinical_rule_values",
         }

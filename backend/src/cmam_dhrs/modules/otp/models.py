@@ -80,8 +80,8 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     Patient, Episode, admission date and OTP Site are derived from the enrollment and are not
     duplicated. ``form_version`` records the source card the admission was captured on and
-    decides which fields and value lists apply. See docs/source_forms/NG-OTP-Card-Annex6-mapping.md
-    (Nigerian, current) and OTP-Treatment-and-Follow-up-mapping.md (Ethiopian, legacy).
+    decides which value lists apply; only the Nigerian card is valid since Stage 15 (D6). See
+    docs/source_forms/NG-OTP-Card-Annex6-mapping.md.
     """
 
     __tablename__ = "otp_admissions"
@@ -91,31 +91,26 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(_nonblank("otp_registration_number"), name="registration_number_nonblank"),
         CheckConstraint("age_months IS NULL OR age_months >= 0", name="age_months_nonnegative"),
         CheckConstraint(_finite_nonnegative("distance_to_home_hours"), name="distance_valid"),
-        CheckConstraint(_nonblank("referrer_name"), name="referrer_name_nonblank"),
-        CheckConstraint(
-            "additional_information IS NULL OR (length(btrim(additional_information)) > 0 "
-            "AND length(additional_information) <= 2000)",
-            name="additional_information_valid",
-        ),
         CheckConstraint(_nonnegative("muac_mm"), name="muac_nonnegative"),
         CheckConstraint(_finite_nonnegative("weight_kg"), name="weight_valid"),
         CheckConstraint(_finite_nonnegative("height_length_cm"), name="height_length_valid"),
-        CheckConstraint(_nonblank("wfh_as_recorded"), name="wfh_as_recorded_nonblank"),
-        CheckConstraint(_nonblank("admission_criterion_other"), name="criterion_other_nonblank"),
         CheckConstraint(_nonblank("community_health_worker_name"), name="chw_name_nonblank"),
+        CheckConstraint(
+            "previous_otp_admission_id IS NULL OR previous_otp_admission_id != id",
+            name="previous_not_self",
+        ),
         *_wfh_checks(),
         Index(
             "ix_otp_admissions_registration_number",
             "otp_registration_number",
             postgresql_where=text("otp_registration_number IS NOT NULL"),
         ),
-        Index("ix_otp_admissions_admission_type", "admission_type_id"),
-        Index("ix_otp_admissions_admission_route", "admission_route_id"),
         Index("ix_otp_admissions_referral_source", "referral_source_id"),
         Index("ix_otp_admissions_oedema", "bilateral_pitting_oedema_id"),
         Index("ix_otp_admissions_form_version", "form_version"),
         Index("ix_otp_admissions_entry_category", "entry_category_id"),
         Index("ix_otp_admissions_entry_subtype", "entry_subtype_id"),
+        Index("ix_otp_admissions_previous", "previous_otp_admission_id"),
     )
 
     component_enrollment_id: Mapped[UUID] = mapped_column(
@@ -128,18 +123,11 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     age_months: Mapped[int | None]
     distance_to_home_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     referral_source_id: Mapped[UUID | None] = _reference_fk()
-    referrer_name: Mapped[str | None] = mapped_column(String(200))
-    admission_type_id: Mapped[UUID | None] = _reference_fk()
-    admission_route_id: Mapped[UUID | None] = _reference_fk()
-    readmission_relapse: Mapped[bool | None] = mapped_column(Boolean)
-    additional_information: Mapped[str | None] = mapped_column(Text)
     bilateral_pitting_oedema_id: Mapped[UUID | None] = _reference_fk()
     # Canonical whole millimetres in every component (decision register D3).
     muac_mm: Mapped[int | None]
     weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
     height_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
-    # Kept for legacy records and anything written on the card that is not a number.
-    wfh_as_recorded: Mapped[str | None] = mapped_column(String(50))
     wfh_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
     wfh_reference_standard: Mapped[str | None] = mapped_column(String(32))
     admission_criterion_oedema: Mapped[bool] = mapped_column(
@@ -151,7 +139,6 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     admission_criterion_wfh: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
-    admission_criterion_other: Mapped[str | None] = mapped_column(String(200))
     # Nigerian card tick boxes, stored as ticked; never derived from or into the entry category.
     card_readmission: Mapped[bool | None] = mapped_column(Boolean)
     card_relapse: Mapped[bool | None] = mapped_column(Boolean)
@@ -161,15 +148,13 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     entry_subtype_id: Mapped[UUID | None] = _reference_fk()
     # Card footer; no volunteer register exists yet (decision register O5).
     community_health_worker_name: Mapped[str | None] = mapped_column(String(200))
+    # Readmission link (Stage 15): the earlier OTP admission of the same Patient, with an exit.
+    previous_otp_admission_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("otp_admissions.id", ondelete="RESTRICT")
+    )
 
     referral_source: Mapped[ReferenceValue | None] = relationship(
         foreign_keys=[referral_source_id], lazy="raise"
-    )
-    admission_type: Mapped[ReferenceValue | None] = relationship(
-        foreign_keys=[admission_type_id], lazy="raise"
-    )
-    admission_route: Mapped[ReferenceValue | None] = relationship(
-        foreign_keys=[admission_route_id], lazy="raise"
     )
     bilateral_pitting_oedema: Mapped[ReferenceValue | None] = relationship(
         foreign_keys=[bilateral_pitting_oedema_id], lazy="raise"
@@ -181,7 +166,9 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         foreign_keys=[entry_subtype_id], lazy="raise"
     )
     follow_up_visits: Mapped[list[OtpFollowUpVisit]] = relationship(
-        back_populates="admission", lazy="raise"
+        back_populates="admission",
+        lazy="raise",
+        foreign_keys="OtpFollowUpVisit.otp_admission_id",
     )
 
 
@@ -194,12 +181,10 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "otp_follow_up_visits"
     __table_args__ = (
-        CheckConstraint("week_number IS NULL OR week_number >= 0", name="week_nonnegative"),
         CheckConstraint("visit_number IS NULL OR visit_number >= 1", name="visit_number_valid"),
         CheckConstraint(_nonnegative("muac_mm"), name="muac_nonnegative"),
         CheckConstraint(_finite_nonnegative("weight_kg"), name="weight_valid"),
         CheckConstraint(_finite_nonnegative("height_length_cm"), name="height_length_valid"),
-        CheckConstraint(_nonblank("wfh_as_recorded"), name="wfh_as_recorded_nonblank"),
         CheckConstraint(
             "(diarrhoea_days IS NULL OR diarrhoea_days >= 0) "
             "AND (vomiting_days IS NULL OR vomiting_days >= 0) "
@@ -211,14 +196,6 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "respiratory_rate_per_min IS NULL OR respiratory_rate_per_min >= 0",
             name="respiratory_rate_nonnegative",
-        ),
-        CheckConstraint(
-            _nonblank("anaemia_palmar_pallor_as_recorded"), name="anaemia_pallor_nonblank"
-        ),
-        CheckConstraint(
-            "other_medication IS NULL OR (length(btrim(other_medication)) > 0 "
-            "AND length(other_medication) <= 500)",
-            name="other_medication_valid",
         ),
         CheckConstraint(_nonblank("examiner_name"), name="examiner_name_nonblank"),
         CheckConstraint(
@@ -236,14 +213,11 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("otp_admissions.id", ondelete="RESTRICT"), nullable=False
     )
     visit_date: Mapped[date] = mapped_column(nullable=False)
-    # Legacy (Ethiopian) column label "Week"; the Nigerian card numbers visits instead.
-    week_number: Mapped[int | None]
     visit_number: Mapped[int | None]
     bilateral_pitting_oedema_id: Mapped[UUID | None] = _reference_fk()
     muac_mm: Mapped[int | None]
     weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
     height_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
-    wfh_as_recorded: Mapped[str | None] = mapped_column(String(50))
     wfh_value: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))
     wfh_reference_standard: Mapped[str | None] = mapped_column(String(32))
     # Recorded by the health worker, never computed in Stage 14 (decision register O4).
@@ -256,14 +230,9 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     temperature_c: Mapped[Decimal | None] = mapped_column(Numeric(4, 1))
     respiratory_rate_per_min: Mapped[int | None]
     dehydrated: Mapped[bool | None] = mapped_column(Boolean)
-    # Legacy verbatim text (the Ethiopian card has no Y/N); Nigerian records use the boolean.
-    anaemia_palmar_pallor_as_recorded: Mapped[str | None] = mapped_column(String(50))
     palmar_pallor_anaemia: Mapped[bool | None] = mapped_column(Boolean)
-    skin_infection: Mapped[bool | None] = mapped_column(Boolean)
     superficial_infection: Mapped[bool | None] = mapped_column(Boolean)
     rutf_test_id: Mapped[UUID | None] = _reference_fk()
-    action_needed: Mapped[bool | None] = mapped_column(Boolean)
-    other_medication: Mapped[str | None] = mapped_column(Text)
     action_medication_required: Mapped[bool | None] = mapped_column(Boolean)
     action_medication_details: Mapped[str | None] = mapped_column(Text)
     # Recording only: no stock deduction and no comparison with the Table 4.9 ration.
@@ -272,7 +241,9 @@ class OtpFollowUpVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     examiner_name: Mapped[str | None] = mapped_column(String(200))
     visit_outcome_id: Mapped[UUID | None] = _reference_fk()
 
-    admission: Mapped[OtpAdmission] = relationship(back_populates="follow_up_visits", lazy="raise")
+    admission: Mapped[OtpAdmission] = relationship(
+        back_populates="follow_up_visits", lazy="raise", foreign_keys=[otp_admission_id]
+    )
     bilateral_pitting_oedema: Mapped[ReferenceValue | None] = relationship(
         foreign_keys=[bilateral_pitting_oedema_id], lazy="raise"
     )
@@ -431,3 +402,57 @@ class OtpTreatmentRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     medication: Mapped[ReferenceValue] = relationship(foreign_keys=[medication_id], lazy="raise")
     timing: Mapped[ReferenceValue | None] = relationship(foreign_keys=[timing_id], lazy="raise")
+
+
+class OtpExitRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """The discharge of one OTP admission (Table 7.2, 2010 p.66), recorded by staff.
+
+    Recording an exit ends the outpatient_care enrollment and, when no other component
+    enrollment of the Episode is active, closes the Episode (decision register P2). The category
+    is chosen by staff and never derived from measurements, visits or rule values (P1).
+    Discharge anthropometry is read from ``final_visit_id``, not duplicated.
+    """
+
+    __tablename__ = "otp_exit_records"
+    __table_args__ = (
+        UniqueConstraint("otp_admission_id"),
+        CheckConstraint(_nonnegative("discharge_rutf_sachets"), name="rutf_sachets_nonnegative"),
+        CheckConstraint(
+            _bounded_text("cause_of_death_as_recorded", 500), name="cause_of_death_valid"
+        ),
+        CheckConstraint(
+            _bounded_text("default_reason_as_recorded", 500), name="default_reason_valid"
+        ),
+        Index("ix_otp_exit_records_category", "exit_category_id"),
+        Index("ix_otp_exit_records_final_visit", "final_visit_id"),
+        Index("ix_otp_exit_records_exit_date", "exit_date", "id"),
+    )
+
+    otp_admission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_admissions.id", ondelete="RESTRICT"), nullable=False
+    )
+    exit_category_id: Mapped[UUID] = mapped_column(
+        ForeignKey("reference_values.id", ondelete="RESTRICT"), nullable=False
+    )
+    exit_date: Mapped[date] = mapped_column(nullable=False)
+    final_visit_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("otp_follow_up_visits.id", ondelete="RESTRICT")
+    )
+    # Ch 4 discharge procedures (p.49): recording only; no stock deduction, no check against 7.
+    discharge_rutf_sachets: Mapped[int | None]
+    # Recording only: creates no SFP enrollment and no referral record.
+    referred_to_sfp: Mapped[bool | None] = mapped_column(Boolean)
+    # Ch 7 (p.67) monitoring items, as written; allowed only for the matching category.
+    cause_of_death_as_recorded: Mapped[str | None] = mapped_column(String(500))
+    default_reason_as_recorded: Mapped[str | None] = mapped_column(String(500))
+    # True when recording this exit closed the CMAM Episode (P2); drives close-date corrections.
+    episode_closed_by_exit: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    recorded_by_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT"), nullable=False
+    )
+
+    exit_category: Mapped[ReferenceValue] = relationship(
+        foreign_keys=[exit_category_id], lazy="raise"
+    )

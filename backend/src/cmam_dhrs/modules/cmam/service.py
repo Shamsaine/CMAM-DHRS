@@ -1,7 +1,7 @@
 from hashlib import blake2b
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
@@ -23,6 +23,8 @@ from cmam_dhrs.modules.patients.access import visible_patient_predicate
 from cmam_dhrs.modules.patients.models import Patient
 from cmam_dhrs.shared.datetime import utc_now
 from cmam_dhrs.shared.pagination import PaginationParams
+
+CLOSE_PERMISSION = "cmam.episodes.close"
 
 
 class CmamService:
@@ -173,6 +175,149 @@ class CmamService:
             details={"patient_id": str(episode.patient_id)},
         )
         return episode
+
+    async def lock_for_episode_closure(self, patient_id, episode_id):
+        """Take the closure lock order up front: Patient row, then the exclusive Episode lock.
+
+        A workflow that may close the Episode later in its transaction (an OTP exit) calls this
+        before locking its own rows, so it never upgrades a shared Episode lock while another
+        writer waits on a row it holds. Admission writers lock the Patient first, so they queue.
+        """
+        self._require_transaction()
+        await self._lock_patient(patient_id)
+        await self._episode_lock(episode_id, exclusive=True)
+
+    async def has_active_enrollment(self, episode_id):
+        return (
+            await self.db.scalar(
+                select(ComponentEnrollment.id)
+                .where(
+                    ComponentEnrollment.episode_id == episode_id,
+                    ComponentEnrollment.ended_on.is_(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    async def _latest_enrollment_end(self, episode_id):
+        return await self.db.scalar(
+            select(func.max(ComponentEnrollment.ended_on)).where(
+                ComponentEnrollment.episode_id == episode_id
+            )
+        )
+
+    async def correct_episode_close_date(self, episode_id, closed_on, actor_user_id):
+        """Correct a closed Episode's closure date (Stage 15, additive; SFP never calls it).
+
+        The date may not precede the Episode opening or any enrollment end date, may not be in
+        the future and may not fall after the opening of the Patient's next Episode.
+        """
+        self._require_transaction()
+        patient_id = await self.db.scalar(
+            select(CmamEpisode.patient_id).where(CmamEpisode.id == episode_id)
+        )
+        if patient_id is None:
+            raise cmam_error("CMAM_EPISODE_NOT_FOUND", "CMAM Episode not found.", 404)
+        await self._lock_patient(patient_id)
+        await self._episode_lock(episode_id, exclusive=True)
+        episode = await self._lock_episode(episode_id)
+        if episode.closed_on is None:
+            raise cmam_error(
+                "CMAM_EPISODE_NOT_CLOSED", "An open CMAM Episode has no closure date to correct."
+            )
+        await self._validate_close_date(episode, closed_on)
+        later = await self.db.scalar(
+            select(func.min(CmamEpisode.opened_on)).where(
+                CmamEpisode.patient_id == episode.patient_id,
+                CmamEpisode.id != episode.id,
+                CmamEpisode.opened_on >= episode.opened_on,
+            )
+        )
+        if later is not None and closed_on > later:
+            raise cmam_error(
+                "CMAM_EPISODE_DATE_INVALID",
+                "Episode closure cannot fall after the opening of the Patient's next Episode.",
+                400,
+            )
+        if closed_on != episode.closed_on:
+            episode.closed_on = closed_on
+            await self.db.flush()
+            await self.audit.record_event(
+                EventCode.CMAM_EPISODE_CLOSE_DATE_CORRECTED,
+                actor_user_id=actor_user_id,
+                resource_type="cmam_episode",
+                resource_id=episode.id,
+                location_id=episode.opened_location_id,
+                details={"patient_id": str(episode.patient_id), "changed_fields": ["closed_on"]},
+            )
+        return episode
+
+    async def _validate_close_date(self, episode, closed_on):
+        if closed_on < episode.opened_on:
+            raise cmam_error(
+                "CMAM_EPISODE_DATE_INVALID", "Episode closure cannot precede its opening.", 400
+            )
+        if closed_on > utc_now().date():
+            raise cmam_error(
+                "CMAM_EPISODE_DATE_INVALID", "Episode closure cannot be in the future.", 400
+            )
+        latest_end = await self._latest_enrollment_end(episode.id)
+        if latest_end is not None and closed_on < latest_end:
+            raise cmam_error(
+                "CMAM_EPISODE_DATE_INVALID",
+                "Episode closure cannot precede the end of any of its enrollments.",
+                400,
+            )
+
+    async def close_episode_manually(self, access, actor, episode_id, closed_on):
+        """Close an Episode left open with no active enrollment (Stage 15 manual close).
+
+        Visible through Patient visibility, then cmam.episodes.close is required at the
+        Episode's opened location or at any of its enrollments' service locations (otherwise
+        404, or 403 when the permission is held nowhere). The existing close_episode rules apply
+        (CMAM_ACTIVE_ENROLLMENTS_REMAIN) and the date may not precede any enrollment end.
+        """
+        async with access.scoped_mutation(actor):
+            user_id = actor.user.id
+            patient_predicate = await visible_patient_predicate(access, user_id)
+            opened_scope = await access.scope_filter(
+                user_id, CLOSE_PERMISSION, CmamEpisode.opened_location_id
+            )
+            enrollment_scope = await access.scope_filter(
+                user_id, CLOSE_PERMISSION, ComponentEnrollment.service_location_id
+            )
+            in_scope = or_(
+                opened_scope,
+                select(ComponentEnrollment.id)
+                .where(ComponentEnrollment.episode_id == CmamEpisode.id, enrollment_scope)
+                .exists(),
+            )
+            episode = await self.db.scalar(
+                select(CmamEpisode)
+                .join(Patient, Patient.id == CmamEpisode.patient_id)
+                .where(CmamEpisode.id == episode_id, patient_predicate, in_scope)
+            )
+            if episode is None:
+                raise cmam_error("CMAM_EPISODE_NOT_FOUND", "CMAM Episode not found.", 404)
+            await self._lock_patient(episode.patient_id)
+            await self._episode_lock(episode.id, exclusive=True)
+            episode = await self.db.scalar(
+                select(CmamEpisode)
+                .where(CmamEpisode.id == episode.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if episode.closed_on is not None:
+                raise cmam_error("CMAM_EPISODE_ALREADY_CLOSED", "CMAM Episode is already closed.")
+            if await self.has_active_enrollment(episode.id):
+                raise cmam_error(
+                    "CMAM_ACTIVE_ENROLLMENTS_REMAIN",
+                    "End every active component enrollment before closing the Episode.",
+                )
+            await self._validate_close_date(episode, closed_on)
+            await self.close_episode(episode.id, closed_on, user_id)
+        return await self.episode_detail(access, user_id, episode_id)
 
     async def start_component_enrollment(
         self, episode_id, component_code, service_location_id, enrolled_on, actor_user_id

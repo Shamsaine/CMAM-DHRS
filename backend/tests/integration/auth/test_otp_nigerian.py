@@ -26,7 +26,6 @@ from cmam_dhrs.modules.otp.models import (
 
 pytestmark = pytest.mark.integration
 pytest_plugins = ("test_locations",)
-LEGACY = "et_otp_treatment_followup_card"
 NIGERIAN = "ng_fmoh_2010_annex6_otp_card"
 VISIT_PERMISSIONS = ["otp.visits.read", "otp.visits.create", "otp.visits.correct"]
 ASSESSMENT_PERMISSIONS = [
@@ -75,7 +74,6 @@ def ng_body(world, patient_ref, **changes):
         "height_length_cm": "71.30",
         "wfh_value": "-3.200",
         "wfh_reference_standard": "who_z_score",
-        "wfh_as_recorded": "-3.2",
         "admission_criterion_oedema": True,
         "admission_criterion_muac": True,
         "admission_criterion_wfh": True,
@@ -136,22 +134,27 @@ async def test_nigerian_admission_defaults_remaps_and_rejects_legacy(world):
     assert created["bilateral_pitting_oedema"] == {"code": "plus_plus", "label": "++"}
     assert created["muac_mm"] == 112
     assert (created["wfh_value"], created["wfh_reference_standard"]) == ("-3.200", "who_z_score")
-    assert created["wfh_as_recorded"] == "-3.2"
     assert created["community_health_worker_name"] == "CHW Aisha"
-    assert created["admission_type"] is None and created["referrer_name"] is None
+    # Removed with D6 (Stage 15): legacy-card fields are no longer part of the response.
+    assert not {"admission_type", "referrer_name", "wfh_as_recorded"} & set(created)
 
     ng = await w.env.client.get(OTP, headers=w.worker_headers, params={"form_version": NIGERIAN})
-    legacy = await w.env.client.get(OTP, headers=w.worker_headers, params={"form_version": LEGACY})
+    unknown = await w.env.client.get(
+        OTP, headers=w.worker_headers, params={"form_version": "et_other_card"}
+    )
     assert ng.json()["total"] == 1 and ng.json()["items"][0]["form_version"] == NIGERIAN
-    assert legacy.json()["total"] == 0
+    assert unknown.status_code == 422
 
     other = await patient(w, name="Rejected Child", dob="2021-05-05")
-    retired = await admit_ng(w, other["id"], expected=409, form_version=LEGACY)
-    assert error_code(retired) == "OTP_FORM_VERSION_RETIRED"
+    # Stage 15 (D6): any version other than the Nigerian card is invalid; there is no retired
+    # version and legacy-card fields are unknown request fields.
+    invalid = await admit_ng(w, other["id"], expected=400, form_version="et_other_card")
+    assert error_code(invalid) == "OTP_FORM_VERSION_INVALID"
     cases = [
-        ({"referrer_name": "Volunteer"}, 400, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-        ({"admission_type_code": "new_case"}, 400, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-        ({"readmission_relapse": True}, 400, "OTP_FIELD_NOT_ON_FORM_VERSION"),
+        ({"referrer_name": "Volunteer"}, 422, None),
+        ({"admission_type_code": "new_case"}, 422, None),
+        ({"readmission_relapse": True}, 422, None),
+        ({"wfh_as_recorded": "-3.2"}, 422, None),
         ({"referral_source_code": "community_volunteer"}, 400, "OTP_REFERENCE_VALUE_INVALID"),
         ({"entry_subtype_code": "from_stabilisation_care"}, 400, "OTP_ENTRY_CATEGORY_MISMATCH"),
         ({"entry_category_code": "relapse"}, 400, "OTP_REFERENCE_VALUE_INVALID"),
@@ -161,7 +164,7 @@ async def test_nigerian_admission_defaults_remaps_and_rejects_legacy(world):
         ({"wfh_reference_standard": None}, 422, None),
         ({"wfh_value": "-1", "wfh_reference_standard": "nchs_percent_median"}, 422, None),
         ({"community_health_worker_name": "  "}, 422, None),
-        ({"form_version": "et_other_card"}, 422, None),
+        ({"form_version": ""}, 422, None),
     ]
     for changes, expected, code in cases:
         response = await admit_ng(w, other["id"], expected=expected, **changes)
@@ -199,7 +202,7 @@ async def test_nigerian_admission_defaults_remaps_and_rejects_legacy(world):
         headers=w.worker_headers,
         json={"expected_updated_at": created["updated_at"], "referrer_name": "Volunteer"},
     )
-    assert error_code(legacy_field) == "OTP_FIELD_NOT_ON_FORM_VERSION"
+    assert legacy_field.status_code == 422
     corrected = await w.env.client.patch(
         url,
         headers=w.worker_headers,
@@ -222,79 +225,6 @@ async def test_nigerian_admission_defaults_remaps_and_rejects_legacy(world):
         json={"expected_updated_at": result["updated_at"], "wfh_value": "-2.000"},
     )
     assert unpaired.status_code == 422
-
-
-async def test_legacy_records_stay_readable_and_correctable_with_legacy_lists(world, monkeypatch):
-    w = world
-    await allow_otp(w, permissions=NG_ALL, code="legacy_worker")
-    child = await patient(w, name="Legacy Child")
-    # A record captured before Stage 14 (the only way to obtain one now that legacy is retired).
-    monkeypatch.setattr("cmam_dhrs.modules.otp.service.RETIRED", frozenset())
-    legacy = await w.env.client.post(
-        OTP,
-        headers=w.worker_headers,
-        json={
-            "form_version": LEGACY,
-            "patient_id": child["id"],
-            "service_location_id": w.nodes["af"]["id"],
-            "admission_date": "2025-03-03",
-            "referral_source_code": "community_volunteer",
-            "admission_type_code": "new_case",
-            "muac_mm": 113,
-        },
-    )
-    assert legacy.status_code == 201, legacy.text
-    monkeypatch.undo()
-    admission = legacy.json()
-    url = f"{OTP}/{admission['id']}"
-    read = await w.env.client.get(url, headers=w.worker_headers)
-    assert read.json()["form_version"] == LEGACY
-    assert read.json()["referral_source"]["code"] == "community_volunteer"
-
-    ok = await w.env.client.patch(
-        url,
-        headers=w.worker_headers,
-        json={"expected_updated_at": admission["updated_at"], "referral_source_code": "other"},
-    )
-    assert ok.status_code == 200, ok.text
-    token = ok.json()["updated_at"]
-    for changes, code in [
-        ({"referral_source_code": "self_referral"}, "OTP_REFERENCE_VALUE_INVALID"),
-        ({"card_relapse": True}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-        ({"entry_category_code": "new_case"}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-    ]:
-        response = await w.env.client.patch(
-            url, headers=w.worker_headers, json={"expected_updated_at": token, **changes}
-        )
-        assert response.status_code == 400 and error_code(response) == code, changes
-
-    visits = f"{url}/visits"
-    legacy_visit = await w.env.client.post(
-        visits,
-        headers=w.worker_headers,
-        json={"visit_date": "2025-03-10", "week_number": 1, "visit_outcome_code": "cured"},
-    )
-    assert legacy_visit.status_code == 201, legacy_visit.text
-    assert legacy_visit.json()["form_version"] == LEGACY
-    for body, code in [
-        ({"visit_outcome_code": "recovered"}, "OTP_REFERENCE_VALUE_INVALID"),
-        ({"rutf_test_code": "good"}, "OTP_REFERENCE_VALUE_INVALID"),
-        ({"rutf_sachets_dispensed": 14}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-        ({"visit_number": 2}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-    ]:
-        response = await w.env.client.post(
-            visits, headers=w.worker_headers, json={"visit_date": "2025-03-11", **body}
-        )
-        assert response.status_code == 400 and error_code(response) == code, body
-
-    for path, body in [
-        ("assessment", {"diarrhoea": True}),
-        ("treatments", {"medication_code": "amoxicillin", "given_on": "2025-03-03"}),
-    ]:
-        response = await w.env.client.post(f"{url}/{path}", headers=w.worker_headers, json=body)
-        assert (
-            response.status_code == 409 and error_code(response) == "OTP_FORM_VERSION_UNSUPPORTED"
-        )
 
 
 # Visit remap ---------------------------------------------------------------------------------
@@ -330,12 +260,14 @@ async def test_nigerian_visit_fields_and_outcomes_have_no_lifecycle_effect(world
     assert visit["rutf_test"] == {"code": "good", "label": "Good"}
     assert (visit["weight_loss"], visit["no_weight_change"]) == (False, True)
     assert visit["wfh_value"] == "-3.100" and visit["examiner_name"] == "A.B."
-    assert visit["week_number"] is None and visit["skin_infection"] is None
+    assert not {"week_number", "skin_infection", "other_medication"} & set(visit)
 
+    for legacy_field in ({"week_number": 1}, {"skin_infection": True}, {"other_medication": "x"}):
+        response = await w.env.client.post(
+            url, headers=w.worker_headers, json={"visit_date": "2025-03-04", **legacy_field}
+        )
+        assert response.status_code == 422, legacy_field
     for changes, code in [
-        ({"week_number": 1}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-        ({"skin_infection": True}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
-        ({"other_medication": "x"}, "OTP_FIELD_NOT_ON_FORM_VERSION"),
         ({"rutf_test_code": "passed"}, "OTP_REFERENCE_VALUE_INVALID"),
         ({"visit_outcome_code": "cured"}, "OTP_REFERENCE_VALUE_INVALID"),
     ]:

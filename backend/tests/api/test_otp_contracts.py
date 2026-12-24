@@ -1,4 +1,3 @@
-import hashlib
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,7 +16,12 @@ from cmam_dhrs.modules.otp.schemas import (
 from cmam_dhrs.modules.otp.service import REFERENCES
 
 SOURCE_FORMS = Path(__file__).resolve().parents[3] / "docs" / "source_forms"
-PDF_SHA256 = "9121404a35dfc01240da96c0db232af1528d64ccbefac6d2d0be35669c44e91d"
+# Stage 15 (D6): the earlier card's source files were deleted; the last commit holding them.
+REMOVED_SOURCES = (
+    "OTP-Treatment-and-Follow-up.pdf",
+    "OTP-Treatment-and-Follow-up-mapping.md",
+    "OTP-Follow-up-Stage13-mapping.md",
+)
 
 
 @pytest.mark.asyncio
@@ -45,11 +49,26 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         "/api/v1/otp/admissions/{admission_id}/treatments",
         "/api/v1/otp/treatments/{treatment_id}",
     }
+    # Stage 15: exit, admissions history and read-only guidance; no DELETE anywhere.
+    stage15_routes = {
+        "/api/v1/otp/admissions/{admission_id}/exit": {"get", "post"},
+        "/api/v1/otp/exits/{exit_id}": {"get", "patch"},
+        "/api/v1/otp/patients/{patient_id}/admissions-history": {"get"},
+        "/api/v1/otp/guidance/exit": {"get"},
+        "/api/v1/otp/guidance/readmission": {"get"},
+    }
+    for path, methods in stage15_routes.items():
+        assert set(schema["paths"][path]) == methods, path
+        for method in methods:
+            assert schema["paths"][path][method]["security"] == [{"BearerAccessToken": []}]
     assert not [
         path
         for path in schema["paths"]
         if path.startswith("/api/v1/otp/")
-        and path not in set(routes) | visit_routes | stage14_routes
+        and path not in set(routes) | visit_routes | stage14_routes | set(stage15_routes)
+    ]
+    assert not [
+        path for path, item in schema["paths"].items() if "delete" in item and "/otp/" in path
     ]
     list_parameters = {
         p["name"] for p in schema["paths"]["/api/v1/otp/admissions"]["get"]["parameters"]
@@ -74,6 +93,14 @@ def test_otp_admission_table_is_enrollment_owned_without_identity_duplication():
             "woreda",
             "kebele",
             "muac_cm",
+            # Removed with D6 (Stage 15): the earlier card's columns.
+            "referrer_name",
+            "admission_type_id",
+            "admission_route_id",
+            "readmission_relapse",
+            "additional_information",
+            "admission_criterion_other",
+            "wfh_as_recorded",
         }
         & columns
     )
@@ -83,11 +110,11 @@ def test_otp_admission_table_is_enrollment_owned_without_identity_duplication():
         "component_enrollment_id",
         "form_version",
         "muac_mm",
-        "wfh_as_recorded",
         "wfh_value",
         "wfh_reference_standard",
         "entry_category_id",
         "age_months",
+        "previous_otp_admission_id",
     } <= columns
     unique = [
         {column.name for column in constraint.columns}
@@ -102,11 +129,13 @@ def test_otp_admission_table_is_enrollment_owned_without_identity_duplication():
     assert targets["component_enrollment_id"] == ("component_enrollments.id", "RESTRICT")
     for column in (
         "referral_source_id",
-        "admission_type_id",
-        "admission_route_id",
         "bilateral_pitting_oedema_id",
+        "entry_category_id",
+        "entry_subtype_id",
     ):
         assert targets[column] == ("reference_values.id", "RESTRICT")
+    # Stage 15 readmission link: a self-reference that can never delete history.
+    assert targets["previous_otp_admission_id"] == ("otp_admissions.id", "RESTRICT")
 
 
 def test_requests_reject_linkage_lifecycle_and_derived_fields():
@@ -134,11 +163,12 @@ def test_measurements_keep_source_units_and_are_not_derived():
         service_location_id=uuid4(),
         admission_date="2025-03-03",
         muac_mm=115,
-        wfh_as_recorded="70%",
+        wfh_value="-3.100",
+        wfh_reference_standard="who_z_score",
     )
     assert body.muac_mm == 115
     assert body.form_version == "ng_fmoh_2010_annex6_otp_card"
-    assert body.wfh_as_recorded == "70%"
+    assert str(body.wfh_value) == "-3.100"
     assert body.admission_criterion_muac is False
     for invalid in (
         {"muac_mm": "115"},
@@ -148,6 +178,7 @@ def test_measurements_keep_source_units_and_are_not_derived():
         {"weight_kg": "nan"},
         {"age_months": "12"},
         {"wfh_value": "-2.5"},
+        {"wfh_as_recorded": "70%"},
     ):
         with pytest.raises(ValidationError):
             OtpAdmissionCreate(
@@ -168,9 +199,12 @@ def test_otp_permissions_and_events_are_registered():
     assert EventCode.OTP_ADMISSION_CORRECTED == "OTP.ADMISSION_CORRECTED"
 
 
-def test_source_form_is_preserved_with_its_mapping():
-    pdf = SOURCE_FORMS / "OTP-Treatment-and-Follow-up.pdf"
-    assert hashlib.sha256(pdf.read_bytes()).hexdigest() == PDF_SHA256
-    mapping = (SOURCE_FORMS / "OTP-Treatment-and-Follow-up-mapping.md").read_text(encoding="utf-8")
-    for label in ("Region", "Woreda", "Kebele", "DF", "Non-responder", "Week: ADM (=0), 1 to 16"):
-        assert label in mapping
+def test_removed_card_sources_are_gone_and_recorded():
+    # Stage 15 (D6): the earlier card's PDF and mappings were deleted; the README says when,
+    # why and in which commit they last existed.
+    for name in REMOVED_SOURCES:
+        assert not (SOURCE_FORMS / name).exists(), name
+    readme = (SOURCE_FORMS / "README.md").read_text(encoding="utf-8")
+    assert "Removed sources" in readme and "D6" in readme and "8fe71f6" in readme
+    for name in REMOVED_SOURCES:
+        assert name in readme

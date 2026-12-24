@@ -2,10 +2,45 @@
 
 Stage 14 adds versioned, governed **clinical rule sets**: thresholds, ranges, tables and text taken
 from a source guideline, each with its citation. They are **reference data only**. No admission,
-visit, treatment, exit or report reads them, and no service outside
-`backend/src/cmam_dhrs/modules/clinical_rules/` may import them. A unit test
-(`tests/unit/test_clinical_rules_isolation.py`) fails if anything else imports the module or names its
-tables. Applying rules is a later stage (Stage 17).
+visit, treatment, exit or report evaluates them, and no service outside
+`backend/src/cmam_dhrs/modules/clinical_rules/` may import them, with one narrow, display-only
+exception added in Stage 15 (below). A unit test (`tests/unit/test_clinical_rules_isolation.py`)
+fails if anything else imports the module or names its tables. Applying rules is a later stage
+(Stage 17).
+
+## Display-only read (Stage 15)
+
+`clinical_rules.display.get_values_for_display(db, component_code, rule_keys, *, on_date)`
+returns plain frozen data objects (`DisplayRuleSet` with `rule_set_code`, `rule_set_status` and a
+tuple of `DisplayRuleValue`: `rule_key`, `component_code`, `value_type`, `value`, `unit`,
+`status`, `source_reference`, `notes`) for a fixed list of keys:
+
+- **Which set:** the set in force for `on_date` (status `provisional` or `approved`, within its
+  effective dates). If several are in force, an approved set wins over a provisional one, then
+  the latest `effective_from`. If none is in force the result is empty, with a null code and
+  status.
+- **Which values:** values of the requested keys whose `component_code` is the requested
+  component or null, returned in the requested key order.
+- **What it never does:** it takes no patient and compares nothing. It writes nothing and no
+  audit event.
+
+Its **single permitted consumer** is `cmam_dhrs.modules.otp.guidance`, which serves
+`GET /api/v1/otp/guidance/exit` (permission `otp.exits.read`) and
+`GET /api/v1/otp/guidance/readmission` (permission `otp.admissions.read`). They return the values
+verbatim with a fixed note that they are provisional guidance and were not applied to this child
+(decision register P1). The isolation test allows exactly that module to import exactly that
+function; any other import, or any reference to the rule tables or models outside
+`clinical_rules`, still fails.
+
+| Topic | Rule keys (in order) |
+|---|---|
+| `exit` | `otp.discharge.recovered_criteria`, `otp.discharge.muac_above_mm`, `otp.discharge.consecutive_visits`, `otp.discharge.rutf_sachets`, `otp.defaulter.consecutive_absences`, `otp.non_recovered.weeks` |
+| `readmission` | `otp.relapse.window_months`, `otp.returned_defaulter.window_months` |
+
+Guidance is global data: holding the topic permission globally **or at any location** is enough.
+This differs from the Stage 14 `clinical_rules.*` endpoints, which check the permission without
+a location (only a global grant satisfies them), because OTP staff normally hold site-scoped
+roles.
 
 ## Model
 

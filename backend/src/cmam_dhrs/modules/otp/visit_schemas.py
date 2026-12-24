@@ -12,7 +12,6 @@ from cmam_dhrs.modules.otp.schemas import (
     ReferenceChoice,
     ReferenceCode,
     WeightKg,
-    WfhAsRecorded,
     WfhStandard,
     WfhValue,
     _text,
@@ -55,8 +54,6 @@ class StrictVisitInput(BaseModel):
 
 
 class OtpVisitFields(StrictVisitInput):
-    # Legacy (Ethiopian) column label (ADM = 0, then 1, 2, ...).
-    week_number: NonNegativeInt | None = None
     # Nigerian column label (Visits: ADM = 1, then 2 ... 12): optional, unbounded, not unique.
     visit_number: PositiveInt | None = None
     bilateral_pitting_oedema_code: ReferenceCode | None = None
@@ -65,7 +62,6 @@ class OtpVisitFields(StrictVisitInput):
     weight_loss: bool | None = None
     no_weight_change: bool | None = None
     height_length_cm: HeightLengthCm | None = None
-    wfh_as_recorded: WfhAsRecorded | None = None
     wfh_value: WfhValue | None = None
     wfh_reference_standard: WfhStandard | None = None
     diarrhoea_days: NonNegativeInt | None = None
@@ -75,13 +71,9 @@ class OtpVisitFields(StrictVisitInput):
     temperature_c: TemperatureC | None = None
     respiratory_rate_per_min: NonNegativeInt | None = None
     dehydrated: bool | None = None
-    anaemia_palmar_pallor_as_recorded: _text(50) | None = None
     palmar_pallor_anaemia: bool | None = None
-    skin_infection: bool | None = None
     superficial_infection: bool | None = None
     rutf_test_code: ReferenceCode | None = None
-    action_needed: bool | None = None
-    other_medication: _text(500) | None = None
     action_medication_required: bool | None = None
     action_medication_details: _text(500) | None = None
     rutf_sachets_dispensed: NonNegativeInt | None = None
@@ -139,7 +131,6 @@ class OtpVisitView(BaseModel):
     otp_admission_id: UUID
     form_version: str
     visit_date: date
-    week_number: int | None
     visit_number: int | None
     bilateral_pitting_oedema: ReferenceChoice | None
     muac_mm: int | None
@@ -147,7 +138,6 @@ class OtpVisitView(BaseModel):
     weight_loss: bool | None
     no_weight_change: bool | None
     height_length_cm: Decimal | None
-    wfh_as_recorded: str | None
     wfh_value: Decimal | None
     wfh_reference_standard: WfhStandard | None
     diarrhoea_days: int | None
@@ -157,13 +147,9 @@ class OtpVisitView(BaseModel):
     temperature_c: Decimal | None
     respiratory_rate_per_min: int | None
     dehydrated: bool | None
-    anaemia_palmar_pallor_as_recorded: str | None
     palmar_pallor_anaemia: bool | None
-    skin_infection: bool | None
     superficial_infection: bool | None
     rutf_test: ReferenceChoice | None
-    action_needed: bool | None
-    other_medication: str | None
     action_medication_required: bool | None
     action_medication_details: str | None
     rutf_sachets_dispensed: int | None
