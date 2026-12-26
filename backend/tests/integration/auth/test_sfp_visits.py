@@ -342,7 +342,23 @@ async def test_corrections_use_version_check_preserve_baseline_and_are_audited(w
             "wfh_reference_standard",
             "wfh_value",
         ]
-        serialized = json.dumps(event.details, sort_keys=True)
+
+        # The identifiers are asserted exactly above. Scan every other value: a random UUID can
+        # contain digits such as "117", which is not a leaked measurement.
+        def without_identifiers(value):
+            if isinstance(value, dict):
+                return {key: without_identifiers(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [without_identifiers(item) for item in value]
+            if isinstance(value, str):
+                try:
+                    UUID(value)
+                except ValueError:
+                    return value
+                return "<identifier>"
+            return value
+
+        serialized = json.dumps(without_identifiers(event.details), sort_keys=True)
         for value in old_values + new_values:
             assert value not in serialized
         assert "changed_values" not in event.details
@@ -496,7 +512,7 @@ async def test_stage9_migration_roundtrip_preserves_stage8_admission_and_permiss
     await w.env.migrate()
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.get(SfpAdmission, UUID(admission["id"])) is not None
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 53
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 58
         grants = list(
             await db.scalars(
                 select(Permission.code)
@@ -506,7 +522,7 @@ async def test_stage9_migration_roundtrip_preserves_stage8_admission_and_permiss
             )
         )
         assert set(grants) == set(migration.PERMISSIONS)
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "9d41f6b2c7e3"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "e3a8c51f7d29"
     async with w.env.database.engine.begin() as connection:
 
         def check_schema(sync_connection):
@@ -534,4 +550,4 @@ async def test_stage9_downgrade_refuses_to_drop_real_visit_history(world):
         await w.env.migrate("8b2d7f4a1c60", downgrade=True)
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.get(SfpFollowUpVisit, UUID(visit["id"])) is not None
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "9d41f6b2c7e3"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "e3a8c51f7d29"

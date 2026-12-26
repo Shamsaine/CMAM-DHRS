@@ -37,6 +37,8 @@ def test_utc_and_no_premature_schema():
         "programme_components",
         "cmam_episodes",
         "component_enrollments",
+        "component_transfers",
+        "component_transfer_reasons",
         "sfp_admissions",
         "sfp_follow_up_visits",
         "sfp_intervention_records",

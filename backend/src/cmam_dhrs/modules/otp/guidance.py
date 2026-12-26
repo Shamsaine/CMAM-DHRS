@@ -1,4 +1,4 @@
-"""Read-only guidance for the OTP exit and readmission forms (Stage 15, hints only).
+"""Read-only guidance for the OTP exit, readmission and transfer forms (hints only).
 
 Shows staff the provisional guideline values from the clinical rule set in force for
 outpatient_care, verbatim, next to the form. No patient id is accepted, no patient data is read
@@ -35,11 +35,20 @@ TOPICS = {
         "otp.admissions.read",
         ("otp.relapse.window_months", "otp.returned_defaulter.window_months"),
     ),
+    # Stage 16: shown beside the transfer form; never evaluated (decision register P13).
+    "transfer": (
+        "transfers.read",
+        (
+            "otp.refer_sc.criteria",
+            "otp.refer_sc.no_progress_weeks",
+            "otp.missing_patient.transfer_days",
+        ),
+    ),
 }
 NOTE = (
     "Provisional guidance from the clinical rule set in force, shown verbatim for reference. "
     "These values were not applied to this child: the system does not choose, suggest or "
-    "validate an exit category or a readmission from them."
+    "validate an exit category, a readmission or a transfer from them."
 )
 
 
@@ -54,7 +63,7 @@ class GuidanceValue(BaseModel):
 
 
 class OtpGuidance(BaseModel):
-    topic: Literal["exit", "readmission"]
+    topic: Literal["exit", "readmission", "transfer"]
     component_code: str
     rule_set_code: str | None
     rule_set_status: str | None

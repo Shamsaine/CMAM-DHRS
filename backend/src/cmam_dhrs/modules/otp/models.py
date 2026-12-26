@@ -87,6 +87,7 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "otp_admissions"
     __table_args__ = (
         UniqueConstraint("component_enrollment_id"),
+        UniqueConstraint("inbound_transfer_id"),
         CheckConstraint(_in("form_version", FORM_VERSIONS), name="form_version_valid"),
         CheckConstraint(_nonblank("otp_registration_number"), name="registration_number_nonblank"),
         CheckConstraint("age_months IS NULL OR age_months >= 0", name="age_months_nonnegative"),
@@ -151,6 +152,12 @@ class OtpAdmission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Readmission link (Stage 15): the earlier OTP admission of the same Patient, with an exit.
     previous_otp_admission_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("otp_admissions.id", ondelete="RESTRICT")
+    )
+    # Transfer in (Stage 16): the transfer through which this admission received the child.
+    # Server-set by the receiving workflow; never accepted in a create or correction body.
+    inbound_transfer_id: Mapped[UUID | None] = mapped_column(
+        # use_alter breaks the otp_admissions <-> component_transfers FK cycle for sorting.
+        ForeignKey("component_transfers.id", ondelete="RESTRICT", use_alter=True)
     )
 
     referral_source: Mapped[ReferenceValue | None] = relationship(

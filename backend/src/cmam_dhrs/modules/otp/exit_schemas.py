@@ -101,6 +101,16 @@ class OtpHistoryEpisode(BaseModel):
     closed_on: date | None
 
 
+class OtpHistoryTransfer(BaseModel):
+    """A transfer in or out of the admission (Stage 16): date, movement and status, as facts."""
+
+    transfer_id: UUID
+    transfer_date: date
+    status: str
+    from_component_code: str
+    to_component_code: str
+
+
 class OtpAdmissionHistoryItem(BaseModel):
     """One OTP admission of the Patient. Facts only; nothing is compared with a rule value."""
 
@@ -116,6 +126,10 @@ class OtpAdmissionHistoryItem(BaseModel):
     exit_visible: bool
     exit: OtpHistoryExit | None
     days_since_previous_exit: int | None
+    # Stage 16: shown only where the caller holds transfers.read at the admission's site.
+    transfers_visible: bool
+    transfer_in: OtpHistoryTransfer | None
+    transfers_out: list[OtpHistoryTransfer]
 
 
 class OtpAdmissionHistoryPage(Page[OtpAdmissionHistoryItem]):

@@ -1290,7 +1290,8 @@ Patient through `POST /api/v1/patients`, then create the SFP admission. A user c
 admission for a Patient hidden by the established `patients.read` location scope. In particular,
 staff at a receiving SFP site cannot search arbitrary patients registered at another site. A future
 referral/transfer policy must define a narrow cross-site sharing permission before that access can
-be extended; hidden Patients must not be duplicated to work around scope.
+be extended; hidden Patients must not be duplicated to work around scope. (Stage 16 defines this for OTP and stabilisation care: the
+transfer slip and `transfers.read`, see "Stage 16" below. SFP has no transfer pair yet.)
 
 The SFP APIs are:
 
@@ -2069,3 +2070,177 @@ That needs a stakeholder decision first (O25).
 | 16 | Referral and transfer, transfer in and out (transfers are not exits), refusal of transfer, missing patients. |
 | 17 | Applying clinical rules: classification, admission and discharge criteria, choosing or checking the exit category, relapse and returned-defaulter windows, absentee, defaulter and non-recovered detection, home-visit records and triggers, alerts and advisory warnings, RUTF ration calculation, dose checks, visit cadence. Import of the WHO 2006 weight-for-height tables (Annex 14) and z-score calculation. |
 | Not scheduled | Undoing an exit or reopening an Episode (P6); a patient-level deceased status (P8); SFP automatic Episode closing (O25); relapse registration suffixes (O27); inpatient and stabilisation care (O9); SFP alignment with Nigerian sources and TSFP forms (O10); simplified approaches (O21); a community health worker register and a physical address (O5, O20); RUTF inventory and supply; tally sheets and reporting; new operational roles; offline synchronisation; frontend and PWA. |
+
+## Stage 16 - Referral and transfer between OTP sites and stabilisation care
+
+Staff record referrals and transfers; the system keeps the CMAM lifecycle consistent and shows the
+receiving site a minimal transfer slip. It is **not** a clinical decision engine. It never
+suggests or decides a transfer, never evaluates Table 4.14 or the 4-week or 7-day values, never
+marks a child missing, never creates a transfer from a visit outcome or an admission from a
+transfer, never creates a defaulter exit for a missing patient, never copies or generates
+registration numbers, and never changes the Patient record. Defaults for the open questions are
+P9-P20 in the [decision register](../docs/decisions/clinical-decision-register.md). Field mapping:
+[NG-Transfer-Form-Annex11-Annex17-mapping.md](../docs/source_forms/NG-Transfer-Form-Annex11-Annex17-mapping.md).
+
+### Movements and statuses
+
+`modules/transfers/movements.py` holds the allowed pairs in one constant, `ALLOWED_MOVEMENTS`:
+
+| From | To | Meaning (2010 Table 7.2, Table 5.2) | Reason list |
+| --- | --- | --- | --- |
+| `outpatient_care` | `inpatient_care` | Referred to inpatient | `ng_transfer_reason_to_inpatient` (Annex 11), at least one |
+| `outpatient_care` | `outpatient_care` | Transfer to another outpatient unit | none: `other_reason_as_recorded` required |
+| `inpatient_care` | `outpatient_care` | Transfer from SC to OTP | `ng_transfer_reason_to_outpatient` (Annex 17), at least one |
+
+Statuses: `pending` → `arrived` / `not_arrived` / `died_in_transit` / `cancelled`;
+`not_arrived` → `arrived` / `died_in_transit` / `cancelled`; `arrived`, `died_in_transit`,
+`cancelled` and `refused` are final. `refused` is set only at creation, only for OTP → SC.
+"Unresolved" means pending or not_arrived.
+
+**SFP could join later** by adding one pair to `ALLOWED_MOVEMENTS` (for example
+`outpatient_care` → `supplementary_feeding`), its own reason set and its own receiving call
+(an SFP admission linked to the transfer, as `receive_by_admission` does for OTP). No SFP pair
+exists now. OTP to SFP after recovery stays a discharge with `referred_to_sfp` (2010 p.49).
+
+### CMAM lifecycle
+
+- **Transfer out from OTP:** one transaction ends the OTP enrollment on the transfer date
+  (`CmamService.end_component_enrollment`) and keeps the Episode open. No OTP exit is created.
+  An ordinary exit, and new visits, assessments and treatments on the sent admission, are then
+  refused (enrollment ended); corrections stay allowed.
+- **Refusal of transfer:** saved with status `refused`; the enrollment, Episode, admission and
+  visits are untouched. Several refusals per admission are allowed.
+- **Receiving at an OTP:** `POST /api/v1/transfers/{id}/otp-admission` creates the OTP admission
+  through the same internal writer as the ordinary path (`OtpAdmissionService.create_admission`),
+  in the transfer's Episode, as entry category `old_case` with sub-type `transfer_from_other_otp`
+  or `from_stabilisation_care` (Table 4.2, p.36). It sets `otp_admissions.inbound_transfer_id` and
+  marks the transfer arrived with `outcome_date` = admission date. If staff closed the Episode
+  after "not arrived", a new Episode is opened (closed Episodes are never reopened) and
+  `new_episode_opened` says so.
+- **Arrival at the SC, or at a facility not in the system:** status only; no enrollment.
+- **Return from SC to OTP:** recorded under the arrived OTP → SC parent transfer; no enrollment
+  ends (none exists at the SC). The origin is copied from the parent's destination.
+- **Not arrived:** status only; not final.
+- **Died in transit from OTP:** the OTP exit "died" is created on the sending admission, dated
+  the death, and the already-ended enrollment is moved to that date, so exit date and enrollment
+  end match. The exit is then corrected only through the transfer (PATCH on the exit for date or
+  category returns 409 `OTP_EXIT_MANAGED_BY_TRANSFER`; its cause of death can still change).
+  **From SC:** the outcome only. Either way the Episode closes on that date if no other
+  enrollment is active.
+- **Cancel:** from OTP, `CmamService.reinstate_component_enrollment` restores the same enrollment
+  (clears `ended_on` and `ended_by_user_id`, audits `CMAM.COMPONENT_ENROLLMENT_REINSTATED`); it
+  refuses when the Episode is closed or another outpatient enrollment is active. It is used only
+  here and has no endpoint. From SC: no enrollment change.
+- **When an Episode can close:** `close_episode` refuses while a `pending` transfer exists
+  (409 `CMAM_TRANSFER_PENDING`); `not_arrived` does not block a manual close. A manual close date
+  may not precede the latest transfer or outcome date in the Episode.
+- **Ordinary OTP admission** is refused while the open Episode has an unresolved transfer
+  (409 `OTP_TRANSFER_UNRESOLVED`, which names no site).
+
+**Lock order** in every transfer mutation: `CmamService.lock_for_episode_closure` (Patient row,
+then the exclusive Episode advisory lock), then the transfer row `FOR UPDATE`, then the OTP rows,
+all re-read under the lock. Partial unique indexes back this up: one unresolved transfer per
+Episode, one non-cancelled non-refused transfer per source enrollment, one non-cancelled onward
+transfer per parent, one admission per inbound transfer.
+
+### Cross-site access: the transfer slip
+
+- **Who sees what:** `transfers.read` at the destination lists and opens transfers addressed to
+  that location while `pending`, `not_arrived`, `arrived` or `died_in_transit`. Refused and
+  cancelled transfers, and transfers redirected elsewhere, are hidden from it (404).
+  `transfers.read` at the origin sees every transfer sent from there with its outcome; for an
+  SC → OTP transfer, the OTP that sent the child to the SC may see it too. A destination not in
+  the system has no reader.
+- **Until when:** the slip stays readable at the destination after arrival or death. Full Patient
+  visibility starts only with the receiving OTP enrollment, through the existing rule;
+  `visible_patient_predicate` is unchanged. The receiving site sees earlier admissions only where
+  it has scope.
+- **Slip contents:** transfer id, status, dates, movement, origin and destination names; the
+  child's name, sex, date of birth and age at OTP admission; OTP registration number; OTP
+  admission date and admission anthropometry; condition on the day of transfer; reasons;
+  treatment given, comments, transport and phone-call fields; refusal or cancellation reason; and
+  the routine medicines recorded for the source admission (2010 p.38: not to be repeated). For an
+  SC → OTP transfer the OTP data comes from the original admission through the parent. Admission
+  data and medicines are read live.
+- **Never on the slip:** caregiver details, address or phone; visits, assessments or the exit
+  category; earlier Episodes; links or ids that open hidden records; any HIV data. Records in
+  `HIV_MEDICATION_CODES` (ART, cotrimoxazole prophylaxis) are excluded for every caller, including
+  holders of `otp.hiv_status.read`, and nothing says they were left out. **Free text must not
+  carry HIV status:** treatment given, comments, transport and reason texts are shown to the
+  receiving site as written.
+- **Audit of reading:** opening a slip when the caller cannot otherwise see the Patient writes
+  `CMAM.TRANSFER_SLIP_VIEWED` inside the read transaction. This is the first GET in the system
+  that writes an audit event. The list response carries only recognition fields: name, sex, age,
+  registration number, origin, destination, transfer date, status and `days_since_transfer`.
+
+### Endpoints added
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions/{admission_id}/transfers` | `transfers.create` at the OTP Site |
+| POST | `/api/v1/otp/admissions/{admission_id}/transfer-refusals` | `transfers.create` at the OTP Site |
+| POST | `/api/v1/transfers/{transfer_id}/return-to-otp` | `transfers.create` at the SC or at the OTP that sent the child |
+| GET | `/api/v1/transfers` | `transfers.read` (origin or destination; filters `direction`, `status`, `patient_id`, `transfer_date_from/to`; paginated, scoped before counting) |
+| GET | `/api/v1/transfers/{transfer_id}` | `transfers.read` (the slip) |
+| PATCH | `/api/v1/transfers/{transfer_id}` | `transfers.correct` at the origin (or the sending OTP for an SC return); `expected_updated_at` |
+| POST | `/api/v1/transfers/{transfer_id}/otp-admission` | `transfers.receive` and `otp.admissions.create` at the destination |
+| POST | `/api/v1/transfers/{transfer_id}/arrival` | `transfers.receive` at the destination, or `transfers.record_outcome` at the origin |
+| POST | `/api/v1/transfers/{transfer_id}/not-arrived` | `transfers.record_outcome` at the origin, or `transfers.receive` at the destination |
+| POST | `/api/v1/transfers/{transfer_id}/death-in-transit` | `transfers.record_outcome` at the origin (+ `otp.exits.create` from OTP) |
+| POST | `/api/v1/transfers/{transfer_id}/cancel` | `transfers.record_outcome` at the origin |
+| GET | `/api/v1/otp/guidance/transfer` | `transfers.read` (global or at any location) |
+
+There is no DELETE. Every route returns 401 without a session, 403 when the permission is held
+nowhere and 404 outside scope (existence is not revealed). The OTP admission detail gains
+`inbound_transfer_id` and a `transfers_out` summary, and the admissions history gains
+`transfers_visible`, `transfer_in` and `transfers_out`. Both appear only where the caller holds
+`transfers.read` at the admission's site.
+
+**Correction** (PATCH): transfer date, reasons, condition, text fields, follow-up visit; the
+destination only while unresolved; the arrival date of an SC or unregistered arrival; `died_on`.
+Status, movement, Episode, source enrollment and parent are not correctable. Correcting the
+transfer date moves the enrollment end (unless it now follows a death in transit); correcting
+`died_on` moves the exit date, the enrollment end and, when that death closed the Episode, its
+close date. An arrival received by an OTP keeps `outcome_date` = admission date.
+
+**New error codes:** `TRANSFER_NOT_FOUND` (404); `TRANSFER_DATE_INVALID`,
+`TRANSFER_REASON_INVALID`, `TRANSFER_DESTINATION_INVALID`, `TRANSFER_FOLLOW_UP_VISIT_INVALID`,
+`TRANSFER_ENTRY_MISMATCH`, `TRANSFER_FIELD_NOT_ALLOWED`, `OTP_INBOUND_ENTRY_MISMATCH` (400);
+`TRANSFER_ENROLLMENT_ENDED`, `TRANSFER_ALREADY_RECORDED`, `TRANSFER_STATUS_INVALID`,
+`TRANSFER_PARENT_INVALID`, `TRANSFER_EPISODE_CLOSED`, `TRANSFER_OTP_ENROLLMENT_ACTIVE`,
+`TRANSFER_RECEIVE_NOT_ALLOWED`, `TRANSFER_RECEIVE_BY_ADMISSION`, `TRANSFER_VERSION_CONFLICT`,
+`CMAM_TRANSFER_PENDING`, `CMAM_ENROLLMENT_NOT_ENDED`, `CMAM_ACTIVE_ENROLLMENT_EXISTS`,
+`OTP_TRANSFER_UNRESOLVED`, `OTP_EXIT_MANAGED_BY_TRANSFER` (409). The hint code
+`VISIT_OUTCOME_DIFFERS` is returned, never raised, when the linked visit's outcome is not
+"transferred_to_inpatient" (or "refused_inpatient_care" for a refusal).
+
+### Permissions, audit and migration
+
+New permissions, granted only to `system_administrator`: `transfers.read`, `transfers.create`,
+`transfers.receive`, `transfers.record_outcome`, `transfers.correct`. There are now 58
+permissions, 29 reference sets and 110 reference values.
+
+New audit events, all in the `cmam` category: `CMAM.TRANSFER_RECORDED` (transfers and refusals),
+`CMAM.TRANSFER_OUTCOME_RECORDED` (arrived, not arrived, died, cancelled),
+`CMAM.TRANSFER_CORRECTED`, `CMAM.TRANSFER_SLIP_VIEWED` and
+`CMAM.COMPONENT_ENROLLMENT_REINSTATED`. Existing enrollment, Episode, OTP admission and OTP exit
+events are reused. Metadata holds ids (transfer, Patient, Episode, enrollment, admission,
+location) and changed field names only. It **never** holds the status or outcome (it can reveal
+a death or refusal), reasons, measurements, medicines, facility names as written, free text or
+HIV data. Every mutation and its audit events commit together.
+
+Migration `e3a8c51f7d29` (parent `9d41f6b2c7e3`) creates `component_transfers` and
+`component_transfer_reasons`, adds `otp_admissions.inbound_transfer_id` (unique, FK RESTRICT,
+server-set), seeds the two reason sets (10 values, deterministic ids, conflict-checked) and the
+five permissions. It changes no existing data and writes no audit events. Its downgrade refuses
+while any inbound admission link, Episode closed by a transfer outcome, Stage 16 audit event or
+transfer record exists, naming the kind of data only. The `inbound_transfer_id` foreign key is
+declared `use_alter` because `component_transfers`, `otp_admissions` and
+`otp_follow_up_visits` reference each other.
+
+### Deferred workflow inventory (updated for Stage 17)
+
+| Stage | Workflow |
+| --- | --- |
+| 17 | Applying clinical rules (as listed for Stage 15), including absentee, defaulter, missing-patient and home-visit work. It can rely on: transfer statuses and dates, `days_since_transfer`, `not_arrived` as a staff fact, refusals with their referral date, and the 7-day and 4-week guidance values. It must not reinterpret a pending transfer as an absence. |
+| Not scheduled | Inpatient admission, care and discharge, and refusal of SC → OTP transfer (2016 p.80); children sent to SC before any OTP admission (O33); a facility-service register (O34); SFP transfer pairs; notifications and messaging; printing the slip; the Annex 9 report (O39); HIV information on transfer (O36); plus the Stage 15 "not scheduled" list. |

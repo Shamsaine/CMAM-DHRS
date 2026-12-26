@@ -49,6 +49,8 @@ OTP_AND_SFP_SETS = [
     "ng_otp_treatment_medication",
     "ng_otp_treatment_timing",
     "ng_otp_visit_outcome",
+    "ng_transfer_reason_to_inpatient",
+    "ng_transfer_reason_to_outpatient",
     "sex",
     "sfp_entry_category",
     "sfp_intervention_type",
@@ -300,6 +302,8 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
         "ng_otp_treatment_medication",
         "ng_otp_treatment_timing",
         "ng_otp_visit_outcome",
+        "ng_transfer_reason_to_inpatient",
+        "ng_transfer_reason_to_outpatient",
         "sex",
         "sfp_entry_category",
         "sfp_exit_category",
@@ -715,7 +719,7 @@ async def test_stage5_roundtrip_seed_metadata_and_preserved_prior_data(auth_env,
     await auth_env.migrate()
     async with auth_env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 53
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 58
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
         assert (

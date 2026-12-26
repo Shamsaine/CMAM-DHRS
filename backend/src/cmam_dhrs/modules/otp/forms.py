@@ -32,6 +32,13 @@ ENTRY_SUBTYPE_CATEGORY = {
     "transfer_from_other_otp": "old_case",
     "returned_defaulter": "old_case",
 }
+# Stage 16: an admission that receives a transferred child is an old case whose sub-type follows
+# the component the child came from (Table 4.2, 2010 p.36).
+INBOUND_ENTRY_CATEGORY = "old_case"
+INBOUND_ENTRY_SUBTYPE = {
+    "inpatient_care": "from_stabilisation_care",
+    "outpatient_care": "transfer_from_other_otp",
+}
 VISIT_REFERENCES = {
     "bilateral_pitting_oedema_code": (
         "bilateral_pitting_oedema",

@@ -65,4 +65,4 @@ def test_migration_inventory_is_complete():
     # A new migration must be added to the inventory above (or this test reviewed), so a later
     # revision cannot silently become an allowed exception.
     revisions = {p.name.split("_", 1)[0] for p in VERSIONS.glob("*.py")}
-    assert revisions - EARLIER_MIGRATIONS - {PART_A} == {"9d41f6b2c7e3"}
+    assert revisions - EARLIER_MIGRATIONS - {PART_A} == {"9d41f6b2c7e3", "e3a8c51f7d29"}

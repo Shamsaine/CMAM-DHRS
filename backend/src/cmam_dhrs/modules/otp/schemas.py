@@ -250,7 +250,34 @@ class OtpAdmissionDetailWithExit(OtpAdmissionDetail):
     exit: OtpExitSummary | None
 
 
-OtpAdmissionResponse = OtpAdmissionDetailWithExit | OtpAdmissionDetail
+class OtpTransferOutSummary(BaseModel):
+    """A transfer that left from this admission (Stage 16), only for holders of transfers.read."""
+
+    id: UUID
+    status: str
+    transfer_date: date
+    to_component_code: str
+
+
+class OtpTransferFields(BaseModel):
+    inbound_transfer_id: UUID | None
+    transfers_out: list[OtpTransferOutSummary]
+
+
+class OtpAdmissionDetailWithTransfers(OtpAdmissionDetail, OtpTransferFields):
+    """Admission detail with its transfer links (caller holds transfers.read at the site)."""
+
+
+class OtpAdmissionDetailWithExitAndTransfers(OtpAdmissionDetailWithExit, OtpTransferFields):
+    """Admission detail with its exit summary and its transfer links."""
+
+
+OtpAdmissionResponse = (
+    OtpAdmissionDetailWithExitAndTransfers
+    | OtpAdmissionDetailWithExit
+    | OtpAdmissionDetailWithTransfers
+    | OtpAdmissionDetail
+)
 
 
 class OtpAdmissionPage(Page[OtpAdmissionSummary]):

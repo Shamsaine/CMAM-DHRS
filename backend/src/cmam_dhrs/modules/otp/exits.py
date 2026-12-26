@@ -8,13 +8,18 @@ the Episode in the same transaction (P2). There is no delete and no undo (P6).
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import aliased, joinedload
 
 from cmam_dhrs.core.exceptions import ApplicationError
 from cmam_dhrs.modules.access.service import AccessService
 from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.audit.service import AuditService
-from cmam_dhrs.modules.cmam.models import CmamEpisode, ComponentEnrollment
+from cmam_dhrs.modules.cmam.models import (
+    CmamEpisode,
+    ComponentEnrollment,
+    ComponentTransfer,
+    ProgrammeComponent,
+)
 from cmam_dhrs.modules.cmam.service import CmamService
 from cmam_dhrs.modules.otp.exceptions import otp_error
 from cmam_dhrs.modules.otp.exit_schemas import (
@@ -27,6 +32,7 @@ from cmam_dhrs.modules.otp.exit_schemas import (
     OtpExitView,
     OtpHistoryEpisode,
     OtpHistoryExit,
+    OtpHistoryTransfer,
 )
 from cmam_dhrs.modules.otp.models import OtpAdmission, OtpExitRecord, OtpFollowUpVisit
 from cmam_dhrs.modules.otp.readmission import patient_admissions
@@ -42,6 +48,7 @@ from cmam_dhrs.shared.pagination import PaginationParams
 READ = "otp.exits.read"
 CREATE = "otp.exits.create"
 CORRECT = "otp.exits.correct"
+TRANSFERS_READ = "transfers.read"
 EXIT_SET = "ng_otp_exit_category"
 # Free-text fields allowed only with one category (Ch 7, p.67: causes of death, reasons for
 # defaulting). A category change that would leave one set is refused unless it is cleared.
@@ -321,6 +328,15 @@ class OtpExitService:
                 )
             changes = body.model_dump(exclude_unset=True)
             changes.pop("expected_updated_at")
+            # Stage 16: a death in transit is recorded and dated through its transfer; only the
+            # cause of death (and other details) may be corrected here.
+            if {"exit_date", "exit_category_code"} & set(
+                changes
+            ) and await self.managed_by_transfer(enrollment.id):
+                raise otp_error(
+                    "OTP_EXIT_MANAGED_BY_TRANSFER",
+                    "This exit records a death in transit. Correct its date through the transfer.",
+                )
             category = record.exit_category
             if "exit_category_code" in changes:
                 category = await self._category(changes.pop("exit_category_code"))
@@ -380,6 +396,132 @@ class OtpExitService:
             )
             return await self._detail(admission.id, record)
 
+    async def _history_transfers(self, admissions, enrollments):
+        """Transfers in and out of admissions the caller may already see (no other record)."""
+        inbound_ids = [a.inbound_transfer_id for a in admissions if a.inbound_transfer_id]
+        enrollment_ids = [e.id for e in enrollments]
+        result = {"by_id": {}, "by_source": {}}
+        if not inbound_ids and not enrollment_ids:
+            return result
+        origin = aliased(ProgrammeComponent)
+        target = aliased(ProgrammeComponent)
+        rows = (
+            await self.db.execute(
+                select(ComponentTransfer, origin.code, target.code)
+                .join(origin, origin.id == ComponentTransfer.from_component_id)
+                .join(target, target.id == ComponentTransfer.to_component_id)
+                .where(
+                    ComponentTransfer.id.in_(inbound_ids)
+                    | ComponentTransfer.source_enrollment_id.in_(enrollment_ids)
+                )
+                .order_by(ComponentTransfer.transfer_date, ComponentTransfer.created_at)
+            )
+        ).all()
+        for transfer, from_code, to_code in rows:
+            view = OtpHistoryTransfer(
+                transfer_id=transfer.id,
+                transfer_date=transfer.transfer_date,
+                status=transfer.status,
+                from_component_code=from_code,
+                to_component_code=to_code,
+            )
+            result["by_id"][transfer.id] = view
+            if transfer.source_enrollment_id in enrollment_ids:
+                result["by_source"].setdefault(transfer.source_enrollment_id, []).append(view)
+        return result
+
+    # Death in transit (Stage 16, decision register P16) --------------------------------------
+
+    async def managed_by_transfer(self, enrollment_id):
+        return (
+            await self.db.scalar(
+                select(ComponentTransfer.id)
+                .where(
+                    ComponentTransfer.source_enrollment_id == enrollment_id,
+                    ComponentTransfer.status == "died_in_transit",
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    async def record_death_in_transit(self, actor_user_id, row, died_on, cause_of_death):
+        """Internal: the OTP exit "died" for a child who died on the way to the next site.
+
+        Table 7.2 (2010 p.66) counts a death "during transit to SC" as an OTP death and 2016
+        p.80 assigns it to the OTP report. The caller (the transfer workflow) holds the closure
+        lock order and has already set the transfer status. The enrollment, ended on the
+        transfer date, is moved to the date of death so that the exit date and the enrollment
+        end still match. The ordinary exit endpoint keeps refusing ended enrollments.
+        """
+        admission, enrollment, episode, patient, _, location = row
+        if await self._exit_for_admission(admission.id) is not None:
+            raise otp_error("OTP_EXIT_ALREADY_EXISTS", "This OTP admission already has an exit.")
+        category = await self._category("died")
+        await self._validate_exit_date(died_on, admission, enrollment, patient.id)
+        record = OtpExitRecord(
+            otp_admission_id=admission.id,
+            exit_category_id=category.id,
+            exit_category=category,
+            exit_date=died_on,
+            cause_of_death_as_recorded=cause_of_death,
+            recorded_by_user_id=actor_user_id,
+        )
+        self.db.add(record)
+        await self.db.flush()
+        await self.cmam.correct_component_enrollment_end_date(enrollment.id, died_on, actor_user_id)
+        if not await self.cmam.has_active_enrollment(episode.id):
+            await self.cmam.close_episode(episode.id, died_on, actor_user_id)
+            record.episode_closed_by_exit = True
+            await self.db.flush()
+        await self.audit.record_event(
+            EventCode.OTP_EXIT_RECORDED,
+            actor_user_id=actor_user_id,
+            resource_type="otp_exit_record",
+            resource_id=record.id,
+            location_id=location.id,
+            details=self._audit_details(record, admission, patient, enrollment, episode),
+        )
+        return record
+
+    async def correct_death_in_transit_date(self, actor_user_id, row, died_on):
+        """Internal: move a death-in-transit exit, its enrollment end and, when the exit closed
+        the Episode, the Episode close date (Stage 15 correction rules)."""
+        admission, enrollment, episode, patient, _, location = row
+        record = await self._exit_for_admission(admission.id, lock=True)
+        if record is None:
+            raise otp_error("OTP_EXIT_NOT_FOUND", "OTP exit record not found.", 404)
+        if died_on == record.exit_date:
+            return record
+        await self._validate_exit_date(died_on, admission, enrollment, patient.id)
+        if (
+            episode.closed_on is not None
+            and not record.episode_closed_by_exit
+            and died_on > episode.closed_on
+        ):
+            raise otp_error(
+                "OTP_EXIT_DATE_INVALID",
+                "Exit date cannot fall after the closure of its CMAM Episode.",
+                400,
+            )
+        record.exit_date = died_on
+        await self.cmam.correct_component_enrollment_end_date(enrollment.id, died_on, actor_user_id)
+        if record.episode_closed_by_exit:
+            await self.cmam.correct_episode_close_date(episode.id, died_on, actor_user_id)
+        record.updated_at = utc_now()
+        await self.db.flush()
+        await self.audit.record_event(
+            EventCode.OTP_EXIT_CORRECTED,
+            actor_user_id=actor_user_id,
+            resource_type="otp_exit_record",
+            resource_id=record.id,
+            location_id=location.id,
+            details=self._audit_details(
+                record, admission, patient, enrollment, episode, ["exit_date"]
+            ),
+        )
+        return record
+
     # Patient OTP history ---------------------------------------------------------------------
 
     async def history(self, actor, patient_id, pagination: PaginationParams):
@@ -403,6 +545,12 @@ class OtpExitService:
             exit_scope = await self.access.scope_filter(
                 user_id, READ, ComponentEnrollment.service_location_id, allow_empty=True
             )
+            transfer_scope = await self.access.scope_filter(
+                user_id,
+                TRANSFERS_READ,
+                ComponentEnrollment.service_location_id,
+                allow_empty=True,
+            )
             conditions = [CmamEpisode.patient_id == patient_id, location_predicate]
             base = (
                 select(
@@ -411,6 +559,7 @@ class OtpExitService:
                     CmamEpisode,
                     OtpExitRecord,
                     exit_scope.label("exit_visible"),
+                    transfer_scope.label("transfers_visible"),
                 )
                 .join(
                     ComponentEnrollment,
@@ -448,8 +597,12 @@ class OtpExitService:
                     .limit(pagination.page_size)
                 )
             ).all()
+            transfers = await self._history_transfers(
+                [row[0] for row in rows if row.transfers_visible],
+                [row[1] for row in rows if row.transfers_visible],
+            )
             items = []
-            for admission, enrollment, episode, record, exit_visible in rows:
+            for admission, enrollment, episode, record, exit_visible, transfers_visible in rows:
                 earlier = [
                     exit_date
                     for owner, exit_date in visible_exits
@@ -479,6 +632,17 @@ class OtpExitService:
                         ),
                         days_since_previous_exit=(
                             (enrollment.enrolled_on - max(earlier)).days if earlier else None
+                        ),
+                        transfers_visible=bool(transfers_visible),
+                        transfer_in=(
+                            transfers["by_id"].get(admission.inbound_transfer_id)
+                            if transfers_visible
+                            else None
+                        ),
+                        transfers_out=(
+                            transfers["by_source"].get(enrollment.id, [])
+                            if transfers_visible
+                            else []
                         ),
                     )
                 )

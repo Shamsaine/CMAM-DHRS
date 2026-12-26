@@ -8,7 +8,13 @@ from sqlalchemy.orm import joinedload
 from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.cmam.exceptions import cmam_error
-from cmam_dhrs.modules.cmam.models import CmamEpisode, ComponentEnrollment, ProgrammeComponent
+from cmam_dhrs.modules.cmam.models import (
+    UNRESOLVED_TRANSFER_STATUSES,
+    CmamEpisode,
+    ComponentEnrollment,
+    ComponentTransfer,
+    ProgrammeComponent,
+)
 from cmam_dhrs.modules.cmam.schemas import (
     ComponentView,
     EnrollmentPage,
@@ -163,6 +169,13 @@ class CmamService:
                 "CMAM_ACTIVE_ENROLLMENTS_REMAIN",
                 "End every active component enrollment before closing the Episode.",
             )
+        # Stage 16: a child in transit is still in the programme (2010 Table 7.2). A transfer
+        # recorded as not arrived does not block closure (decision register P14).
+        if await self.has_transfer_in_status(episode.id, ("pending",)):
+            raise cmam_error(
+                "CMAM_TRANSFER_PENDING",
+                "Record the outcome of the pending transfer before closing the Episode.",
+            )
         episode.closed_on = closed_on
         episode.closed_by_user_id = actor_user_id
         await self.db.flush()
@@ -199,6 +212,34 @@ class CmamService:
             )
             is not None
         )
+
+    async def has_transfer_in_status(self, episode_id, statuses=UNRESOLVED_TRANSFER_STATUSES):
+        return (
+            await self.db.scalar(
+                select(ComponentTransfer.id)
+                .where(
+                    ComponentTransfer.episode_id == episode_id,
+                    ComponentTransfer.status.in_(statuses),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    async def _latest_transfer_date(self, episode_id):
+        dates = (
+            await self.db.execute(
+                select(
+                    func.max(ComponentTransfer.transfer_date),
+                    func.max(ComponentTransfer.outcome_date),
+                ).where(
+                    ComponentTransfer.episode_id == episode_id,
+                    ComponentTransfer.status != "refused",
+                )
+            )
+        ).one()
+        present = [value for value in dates if value is not None]
+        return max(present) if present else None
 
     async def _latest_enrollment_end(self, episode_id):
         return await self.db.scalar(
@@ -316,6 +357,13 @@ class CmamService:
                     "End every active component enrollment before closing the Episode.",
                 )
             await self._validate_close_date(episode, closed_on)
+            latest_transfer = await self._latest_transfer_date(episode.id)
+            if latest_transfer is not None and closed_on < latest_transfer:
+                raise cmam_error(
+                    "CMAM_EPISODE_DATE_INVALID",
+                    "Episode closure cannot precede the latest transfer or transfer outcome date.",
+                    400,
+                )
             await self.close_episode(episode.id, closed_on, user_id)
         return await self.episode_detail(access, user_id, episode_id)
 
@@ -478,6 +526,64 @@ class CmamService:
                     "changed_fields": ["ended_on"],
                 },
             )
+        return enrollment
+
+    async def reinstate_component_enrollment(self, enrollment_id, actor_user_id):
+        """Restore an enrollment ended by a transfer that was cancelled (Stage 16, P12).
+
+        Used only by the transfer cancellation workflow, never for exits (P6) and never exposed
+        as an endpoint. Refused when the Episode is closed or another enrollment of the same
+        component is active. The caller holds the closure lock order.
+        """
+        self._require_transaction()
+        enrollment_ref = await self.db.scalar(
+            select(ComponentEnrollment.episode_id).where(ComponentEnrollment.id == enrollment_id)
+        )
+        if enrollment_ref is None:
+            raise cmam_error("CMAM_ENROLLMENT_NOT_FOUND", "Component enrollment not found.", 404)
+        await self._episode_lock(enrollment_ref)
+        episode = await self._lock_episode(enrollment_ref)
+        enrollment = await self.db.scalar(
+            select(ComponentEnrollment)
+            .where(ComponentEnrollment.id == enrollment_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if enrollment.ended_on is None:
+            raise cmam_error(
+                "CMAM_ENROLLMENT_NOT_ENDED", "The component enrollment is already active."
+            )
+        if episode.closed_on is not None:
+            raise cmam_error(
+                "CMAM_EPISODE_CLOSED", "Cannot restore an enrollment in a closed Episode."
+            )
+        await self._component_lock(episode.id, enrollment.component_id)
+        other = await self.db.scalar(
+            select(ComponentEnrollment.id)
+            .where(
+                ComponentEnrollment.episode_id == episode.id,
+                ComponentEnrollment.component_id == enrollment.component_id,
+                ComponentEnrollment.ended_on.is_(None),
+            )
+            .limit(1)
+        )
+        if other is not None:
+            raise cmam_error(
+                "CMAM_ACTIVE_ENROLLMENT_EXISTS",
+                "This Episode already has an active enrollment in that component.",
+            )
+        enrollment.ended_on = None
+        enrollment.ended_by_user_id = None
+        await self.db.flush()
+        component = await self.db.get(ProgrammeComponent, enrollment.component_id)
+        await self.audit.record_event(
+            EventCode.CMAM_COMPONENT_ENROLLMENT_REINSTATED,
+            actor_user_id=actor_user_id,
+            resource_type="component_enrollment",
+            resource_id=enrollment.id,
+            location_id=enrollment.service_location_id,
+            details={"component_code": component.code, "episode_id": str(episode.id)},
+        )
         return enrollment
 
     async def _episode_lock(self, episode_id, *, exclusive=False):

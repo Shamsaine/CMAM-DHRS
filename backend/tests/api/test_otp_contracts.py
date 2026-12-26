@@ -57,7 +57,14 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         "/api/v1/otp/guidance/exit": {"get"},
         "/api/v1/otp/guidance/readmission": {"get"},
     }
-    for path, methods in stage15_routes.items():
+    # Stage 16: transfer and refusal from an OTP admission, and transfer guidance. The other
+    # transfer routes live under /api/v1/transfers.
+    stage16_routes = {
+        "/api/v1/otp/admissions/{admission_id}/transfers": {"post"},
+        "/api/v1/otp/admissions/{admission_id}/transfer-refusals": {"post"},
+        "/api/v1/otp/guidance/transfer": {"get"},
+    }
+    for path, methods in {**stage15_routes, **stage16_routes}.items():
         assert set(schema["paths"][path]) == methods, path
         for method in methods:
             assert schema["paths"][path][method]["security"] == [{"BearerAccessToken": []}]
@@ -65,7 +72,12 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         path
         for path in schema["paths"]
         if path.startswith("/api/v1/otp/")
-        and path not in set(routes) | visit_routes | stage14_routes | set(stage15_routes)
+        and path
+        not in set(routes)
+        | visit_routes
+        | stage14_routes
+        | set(stage15_routes)
+        | set(stage16_routes)
     ]
     assert not [
         path for path, item in schema["paths"].items() if "delete" in item and "/otp/" in path
@@ -121,12 +133,15 @@ def test_otp_admission_table_is_enrollment_owned_without_identity_duplication():
         for constraint in OtpAdmission.__table__.constraints
         if isinstance(constraint, UniqueConstraint)
     ]
-    assert unique == [{"component_enrollment_id"}]
+    # Stage 16 adds the server-set link to the transfer that brought the child (one admission
+    # per transfer).
+    assert sorted(unique, key=sorted) == [{"component_enrollment_id"}, {"inbound_transfer_id"}]
     targets = {
         fk.parent.name: (fk.target_fullname, fk.ondelete)
         for fk in OtpAdmission.__table__.foreign_keys
     }
     assert targets["component_enrollment_id"] == ("component_enrollments.id", "RESTRICT")
+    assert targets["inbound_transfer_id"] == ("component_transfers.id", "RESTRICT")
     for column in (
         "referral_source_id",
         "bilateral_pitting_oedema_id",

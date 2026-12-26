@@ -29,7 +29,7 @@ OTP = "/api/v1/otp/admissions"
 OTP_PERMISSIONS = ["otp.admissions.read", "otp.admissions.create", "otp.admissions.correct"]
 OTP_CREATE_READ = ["patients.read", "otp.admissions.create", "otp.admissions.read"]
 NIGERIAN = "ng_fmoh_2010_annex6_otp_card"
-HEAD = "9d41f6b2c7e3"
+HEAD = "e3a8c51f7d29"
 # Last revision that still knows the removed (Ethiopian) card: the Stage 15 Part A parent.
 PRE_D6 = "5e7c2a91d4f3"
 # The Stage 12 reference sets exist only below the Stage 15 Part A migration (removed with D6).

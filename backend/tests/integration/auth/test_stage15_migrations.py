@@ -25,7 +25,7 @@ from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
 pytestmark = pytest.mark.integration
 pytest_plugins = ("test_locations",)
 PART_A = "7c3e5d19a2b8"
-PART_B = HEAD
+PART_B = "9d41f6b2c7e3"  # Stage 16 (e3a8c51f7d29) is the head above it.
 STAGE15_PERMISSIONS = {
     "otp.exits.read",
     "otp.exits.create",
@@ -268,7 +268,7 @@ async def test_part_b_seeds_are_exact_idempotent_and_admin_only(world):
             await connection.run_sync(migration.seed_reference_set)
             await connection.run_sync(migration.seed_permissions)
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 53
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 58
         assert (
             await db.scalar(
                 select(func.count())

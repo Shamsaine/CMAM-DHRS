@@ -25,8 +25,9 @@ tuple of `DisplayRuleValue`: `rule_key`, `component_code`, `value_type`, `value`
   audit event.
 
 Its **single permitted consumer** is `cmam_dhrs.modules.otp.guidance`, which serves
-`GET /api/v1/otp/guidance/exit` (permission `otp.exits.read`) and
-`GET /api/v1/otp/guidance/readmission` (permission `otp.admissions.read`). They return the values
+`GET /api/v1/otp/guidance/exit` (permission `otp.exits.read`),
+`GET /api/v1/otp/guidance/readmission` (permission `otp.admissions.read`) and, from Stage 16,
+`GET /api/v1/otp/guidance/transfer` (permission `transfers.read`). They return the values
 verbatim with a fixed note that they are provisional guidance and were not applied to this child
 (decision register P1). The isolation test allows exactly that module to import exactly that
 function; any other import, or any reference to the rule tables or models outside
@@ -36,6 +37,12 @@ function; any other import, or any reference to the rule tables or models outsid
 |---|---|
 | `exit` | `otp.discharge.recovered_criteria`, `otp.discharge.muac_above_mm`, `otp.discharge.consecutive_visits`, `otp.discharge.rutf_sachets`, `otp.defaulter.consecutive_absences`, `otp.non_recovered.weeks` |
 | `readmission` | `otp.relapse.window_months`, `otp.returned_defaulter.window_months` |
+| `transfer` (Stage 16) | `otp.refer_sc.criteria`, `otp.refer_sc.no_progress_weeks`, `otp.missing_patient.transfer_days` |
+
+Stage 16 transfers never evaluate these values. Table 4.14, the 4-week value and the 7-day value
+are shown only as guidance. Nothing suggests or decides a transfer, and nothing marks a child
+missing: staff record "not arrived", and the slip shows `days_since_transfer` as a plain number
+(decision register P13). `modules/transfers` does not import `clinical_rules`.
 
 Guidance is global data: holding the topic permission globally **or at any location** is enough.
 This differs from the Stage 14 `clinical_rules.*` endpoints, which check the permission without

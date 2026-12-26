@@ -450,6 +450,8 @@ async def test_migration_downgrade_upgrade_and_indexes(auth_env):
             "programme_components",
             "cmam_episodes",
             "component_enrollments",
+            "component_transfers",
+            "component_transfer_reasons",
             "sfp_admissions",
             "sfp_follow_up_visits",
             "sfp_intervention_records",

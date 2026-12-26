@@ -22,6 +22,8 @@ from cmam_dhrs.modules.sfp.ration_router import router as sfp_ration_router
 from cmam_dhrs.modules.sfp.router import router as sfp_router
 from cmam_dhrs.modules.sfp.visit_router import router as sfp_visit_router
 from cmam_dhrs.modules.staff.router import router as staff_router
+from cmam_dhrs.modules.transfers.router import otp_router as otp_transfer_router
+from cmam_dhrs.modules.transfers.router import router as transfer_router
 
 router = APIRouter()
 router.include_router(health_router)
@@ -49,4 +51,6 @@ router.include_router(otp_visit_router)
 router.include_router(otp_record_router)
 router.include_router(otp_exit_router)
 router.include_router(otp_guidance_router)
+router.include_router(otp_transfer_router)
+router.include_router(transfer_router)
 router.include_router(clinical_rule_router)
