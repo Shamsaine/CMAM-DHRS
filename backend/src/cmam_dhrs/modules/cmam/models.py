@@ -206,6 +206,12 @@ class ComponentTransfer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "NOT episode_closed_by_outcome OR status = 'died_in_transit'",
             name="closed_by_outcome_only_death",
         ),
+        # Stage 17 (P29): a death recorded after staff had closed the Episode manually.
+        CheckConstraint(
+            "NOT death_recorded_after_closure OR "
+            "(status = 'died_in_transit' AND NOT episode_closed_by_outcome)",
+            name="death_after_closure_consistent",
+        ),
         CheckConstraint("muac_mm IS NULL OR muac_mm >= 0", name="muac_nonnegative"),
         CheckConstraint(_finite_nonnegative("weight_kg"), name="weight_valid"),
         CheckConstraint(_finite_nonnegative("height_length_cm"), name="height_length_valid"),
@@ -316,6 +322,13 @@ class ComponentTransfer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # True when recording a death in transit from the SC closed the Episode (an OTP-origin death
     # records this on its OTP exit instead); drives close-date corrections.
     episode_closed_by_outcome: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # Stage 17 (P29, O38): server-set when the death in transit was recorded after staff had
+    # closed the Episode manually (after "not arrived"). Such an Episode keeps its closure; its
+    # date only moves later, to the date of death. The stored data cannot otherwise tell this
+    # closure from a manual close after another workflow (an SFP exit) ended the last enrollment.
+    death_recorded_after_closure: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     recorded_by_user_id: Mapped[UUID] = mapped_column(

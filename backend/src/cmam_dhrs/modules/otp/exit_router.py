@@ -1,12 +1,18 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from cmam_dhrs.api.dependencies import DatabaseSession, SettingsDependency
 from cmam_dhrs.modules.auth.dependencies import CurrentUser
+from cmam_dhrs.modules.otp.defaulters import OtpDefaulterService
 from cmam_dhrs.modules.otp.exit_schemas import (
     OtpAdmissionHistoryPage,
+    OtpDeathReportCorrection,
+    OtpDeathReportCreate,
+    OtpDeathReportWithdrawal,
+    OtpDefaulterFilters,
+    OtpDefaulterPage,
     OtpExitCorrection,
     OtpExitCreate,
     OtpExitDetail,
@@ -27,6 +33,13 @@ def get_service(db: DatabaseSession, settings: SettingsDependency):
 
 
 Service = Annotated[OtpExitService, Depends(get_service)]
+
+
+def get_defaulter_service(db: DatabaseSession, settings: SettingsDependency):
+    return OtpDefaulterService(db, settings)
+
+
+Defaulters = Annotated[OtpDefaulterService, Depends(get_defaulter_service)]
 Pagination = Annotated[PaginationParams, Depends()]
 
 
@@ -65,3 +78,38 @@ async def admissions_history(
 ):
     """The Patient's OTP admissions the caller may read, newest first (facts only)."""
     return await service.history(actor, patient_id, pagination)
+
+
+@router.get("/defaulters", response_model=OtpDefaulterPage)
+async def defaulters(
+    actor: CurrentUser,
+    service: Defaulters,
+    pagination: Pagination,
+    filters: Annotated[OtpDefaulterFilters, Query()],
+):
+    """Defaulter exits the caller may read, newest first (facts only; no window comparison)."""
+    return await service.defaulters(actor, pagination, filters)
+
+
+@router.post("/exits/{exit_id}/death-report", response_model=OtpExitDetail, status_code=201)
+async def record_death_report(
+    exit_id: UUID, body: OtpDeathReportCreate, actor: CurrentUser, service: Defaulters
+):
+    """An unconfirmed defaulter later found to have died (2016 p.80). The exit, enrollment,
+    Episode and Patient do not change."""
+    return await service.record_death_report(actor, exit_id, body)
+
+
+@router.patch("/exits/{exit_id}/death-report", response_model=OtpExitDetail)
+async def correct_death_report(
+    exit_id: UUID, body: OtpDeathReportCorrection, actor: CurrentUser, service: Defaulters
+):
+    return await service.correct_death_report(actor, exit_id, body)
+
+
+@router.post("/exits/{exit_id}/death-report/withdraw", response_model=OtpExitDetail)
+async def withdraw_death_report(
+    exit_id: UUID, body: OtpDeathReportWithdrawal, actor: CurrentUser, service: Defaulters
+):
+    """Withdraw a death report recorded in error; it stays readable on the exit detail."""
+    return await service.withdraw_death_report(actor, exit_id, body)

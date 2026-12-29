@@ -64,7 +64,23 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         "/api/v1/otp/admissions/{admission_id}/transfer-refusals": {"post"},
         "/api/v1/otp/guidance/transfer": {"get"},
     }
-    for path, methods in {**stage15_routes, **stage16_routes}.items():
+    # Stage 17: absences, attendance, the follow-up list, home visits, defaulters, death
+    # reports and follow-up guidance; still no DELETE.
+    stage17_routes = {
+        "/api/v1/otp/admissions/{admission_id}/absences": {"post"},
+        "/api/v1/otp/admissions/{admission_id}/attendance": {"get"},
+        "/api/v1/otp/follow-up-list": {"get"},
+        "/api/v1/otp/admissions/{admission_id}/home-visits": {"get", "post"},
+        "/api/v1/otp/home-visits": {"get"},
+        "/api/v1/otp/home-visits/{home_visit_id}": {"get", "patch"},
+        "/api/v1/otp/home-visits/{home_visit_id}/result": {"post"},
+        "/api/v1/otp/home-visits/{home_visit_id}/cancel": {"post"},
+        "/api/v1/otp/defaulters": {"get"},
+        "/api/v1/otp/exits/{exit_id}/death-report": {"post", "patch"},
+        "/api/v1/otp/exits/{exit_id}/death-report/withdraw": {"post"},
+        "/api/v1/otp/guidance/follow-up": {"get"},
+    }
+    for path, methods in {**stage15_routes, **stage16_routes, **stage17_routes}.items():
         assert set(schema["paths"][path]) == methods, path
         for method in methods:
             assert schema["paths"][path][method]["security"] == [{"BearerAccessToken": []}]
@@ -78,6 +94,7 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         | stage14_routes
         | set(stage15_routes)
         | set(stage16_routes)
+        | set(stage17_routes)
     ]
     assert not [
         path for path, item in schema["paths"].items() if "delete" in item and "/otp/" in path

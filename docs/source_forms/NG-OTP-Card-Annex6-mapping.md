@@ -46,7 +46,7 @@ marked provisional. Labels keep the card's wording.
 | Admission Criteria: WFH < -3 ZS | Admission criteria | `admission_criterion_wfh` | Same flag | EXISTING | Not validated |
 | Readmission / Relapse / Defaulter (tick boxes) | Admission criteria row | `readmission_relapse` (Ethiopian Y/N, removed with D6) | **NEW** `card_readmission`, `card_relapse`, `card_defaulter` (nullable booleans, as ticked) | NEW + POLICY | Meaning of "Readmission" is not defined by the guideline. Not derived from or into the entry category. Record-only in Stage 15 (P5); the readmission link is `previous_otp_admission_id` (see "Exit and readmission") |
 | (Table 4.2 entry type: New / Old with sub-type) | Not on the card; Table 4.2 (p.36) | none | **NEW** `entry_category_code` (`ng_otp_entry_category`: `new_case`, `old_case`) and `entry_subtype_code` (`ng_otp_entry_subtype`: `new_admission`, `relapse` → new; `from_stabilisation_care`, `transfer_from_other_otp`, `returned_defaulter` → old) | NEW | Table 4.2 makes the sub-type → category rule explicit, so a mismatched pair is rejected (400 `OTP_ENTRY_CATEGORY_MISMATCH`). Neither is derived from the other or from the card ticks |
-| WFH (ZS) | Admission criteria | `wfh_as_recorded` text | **NEW** `wfh_value` NUMERIC(7,3) + `wfh_reference_standard` (`who_z_score` / `nchs_percent_median`, SFP pattern); `wfh_as_recorded` removed with D6 (Stage 15) | NEW | No z-score calculation (Stage 17) |
+| WFH (ZS) | Admission criteria | `wfh_as_recorded` text | **NEW** `wfh_value` NUMERIC(7,3) + `wfh_reference_standard` (`who_z_score` / `nchs_percent_median`, SFP pattern); `wfh_as_recorded` removed with D6 (Stage 15) | NEW | No z-score calculation (Stage 18) |
 | History: Diarrhoea Yes/No | History | none | `otp_admission_assessments.diarrhoea` bool | NEW | |
 | Stools/Day 1-3, 4-5, >5 | History | none | `stools_per_day_code` (`ng_otp_stools_per_day`: `one_to_three`, `four_to_five`, `more_than_five`) | NEW | |
 | Vomiting Yes/No | History | none | `vomiting` bool | NEW | |
@@ -73,7 +73,7 @@ marked provisional. Labels keep the card's wording.
 | Paracheck +ve / -ve | Physical examination | none | `paracheck_code` (`positive`, `negative`) | NEW | |
 | Admission: Antibiotic - Date - Dosage (& type) | Routine medication | none | `otp_treatment_records` row: `medication_code` `amoxicillin` or `other_antibiotic`, `timing_code` `admission`, `given_on`, `dosage_as_recorded` | NEW | Recording only; no dose check |
 | Antimalarial (ACT) - Date - Dosage | Routine medication | none | Treatment record `antimalarial_act` | NEW | |
-| On discharge: Vitamin A - Date - Dosage | Routine medication | none | Treatment record `vitamin_a`, timing `discharge` (or `admission`) | NEW | Vitamin A for oedema cases is **not** blocked (advisory, Stage 17) |
+| On discharge: Vitamin A - Date - Dosage | Routine medication | none | Treatment record `vitamin_a`, timing `discharge` (or `admission`) | NEW | Vitamin A for oedema cases is **not** blocked (advisory, Stage 18) |
 | 2nd visit: Albendazole/mebendazole - Date - Dosage | Routine medication | none | Treatment record `albendazole` or `mebendazole`, timing `second_visit`, optional visit link | NEW | Not scheduled |
 | Immunization: Measles Yes/No | Immunisation | none | `otp_admission_assessments.measles_given` bool; a dated vaccination may also be a `measles_vaccination` treatment record | NEW | |
 | Fully Immunised Yes/No | Immunisation | none | `fully_immunised` bool | NEW | |
@@ -93,9 +93,9 @@ version.
 | Name / REG. No. | Admission | Linked | IDENTITY | |
 | Visits (1) ADM, 2 ... 12 | `week_number` (Ethiopian "Week") | **NEW** `visit_number` integer ≥ 1, optional, unbounded, not unique; `week_number` removed with D6 | NEW + POLICY | The Nigerian card numbers visits, not weeks. ADM = visit 1. Twelve printed columns are a paper layout, not a limit |
 | Date | `visit_date` | Same, required | EXISTING | |
-| Weight (kg) | `weight_kg` | Same | EXISTING | The card's "*" footnote (below admission weight: home visit or refer) is advisory, Stage 17 |
+| Weight (kg) | `weight_kg` | Same | EXISTING | The card's "*" footnote (below admission weight: home visit or refer) is advisory, Stage 18; Stage 17 does not evaluate it |
 | Weight loss (Y/N) | none | `weight_loss` bool, as written | DERIVED-LATER | Not computed |
-| No change in weight (Y/N) | none | `no_weight_change` bool, as written | DERIVED-LATER | The "**" footnote (no change by the 4th visit) is advisory, Stage 17 |
+| No change in weight (Y/N) | none | `no_weight_change` bool, as written | DERIVED-LATER | The "**" footnote (no change by the 4th visit) is advisory, Stage 18; Stage 17 does not evaluate it |
 | Height (cm) | `height_length_cm` | Same | EXISTING | Table 4.12: monthly |
 | WFH ZS | `wfh_as_recorded` | **NEW** `wfh_value` + `wfh_reference_standard` (SFP pattern); `wfh_as_recorded` removed with D6 | NEW | No calculation |
 | MUAC (cm) | `muac_cm` | **`muac_mm`** integer | REMAP | Breaking |
@@ -132,6 +132,17 @@ labels:
 codes (`refused_inpatient_care`, `recovered`), so a stored record is never ambiguous. A paper "R"
 cannot be transcribed without knowing which was meant; that is a data-entry decision for the
 health worker.
+
+**Stage 17, absences and defaulters.** "A" is recorded by staff, through the visit endpoint or
+`POST /api/v1/otp/admissions/{id}/absences`, which writes a visit with outcome `absent` (one per
+date). "D" (`defaulter`, "3 consecutive absences") is a visit outcome recorded by staff; it counts
+as an absence in the attendance facts and does **not** create a defaulter exit, which staff record
+separately (decision register P21, P22). Nothing records "A" or "D" for a missed session. The two
+weight footnotes, "* if below admission weight arrange home visit or refer to inpatient care" and
+"** if the weight does not change by the 4 th visit, arrange home visit or refer to inpatient
+care", are advisory and not evaluated (Stage 18); staff may request a home visit at any time. The
+card prints "**" both for the second footnote and before the outcome legend. Follow-up mapping:
+[`NG-Follow-Up-Home-Visit-mapping.md`](NG-Follow-Up-Home-Visit-mapping.md).
 
 ## Annex 7 - Summary of OTP routine medicines
 

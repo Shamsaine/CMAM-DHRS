@@ -49,6 +49,10 @@ def test_utc_and_no_premature_schema():
         "otp_admission_assessments",
         "otp_treatment_records",
         "otp_exit_records",
+        "otp_home_visits",
+        "otp_home_visit_reasons",
+        "otp_home_visit_absence_reasons",
+        "otp_exit_follow_up_reports",
         "clinical_rule_sets",
         "clinical_rule_values",
     }

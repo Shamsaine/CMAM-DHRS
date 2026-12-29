@@ -49,7 +49,8 @@ async def execute(world, statement, **params):
 async def test_stage16_is_head_and_seeds_are_exact_idempotent_and_admin_only(world):
     w = world
     migration = load_migration(STAGE16)
-    assert HEAD == STAGE16 == await version(w)
+    # Stage 17 is the head above it; Stage 16 seeds are unchanged there.
+    assert await version(w) == HEAD
     assert (migration.revision, migration.down_revision) == (STAGE16, PARENT)
     async with w.env.database.session_factory() as db, db.begin():
         for set_code, labels in REASONS.items():
@@ -90,9 +91,9 @@ async def test_stage16_is_head_and_seeds_are_exact_idempotent_and_admin_only(wor
             await connection.run_sync(migration.seed_reference_sets)
             await connection.run_sync(migration.seed_permissions)
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 58
-        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 29
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 110
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 61
+        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 127
     await execute(
         w,
         "UPDATE reference_values SET label = 'Not eating' WHERE id = CAST(:id AS UUID)",
@@ -113,7 +114,8 @@ async def test_stage16_downgrade_refuses_each_kind_of_stage16_data_listing_ids_o
             await w.env.migrate(PARENT, downgrade=True)
         for value in ("Unregistered Clinic", "pending", "died_in_transit", "anorexia"):
             assert value not in str(failure.value)
-        assert await version(w) == STAGE16
+        # One transaction: the Stage 17 downgrade above it is rolled back as well.
+        assert await version(w) == HEAD
 
     # Raw rows (no audit) isolate each reason; the API path writes audit events (last check).
     transfer = await execute(
@@ -169,8 +171,9 @@ async def test_stage16_roundtrip_without_stage16_data(world):
         assert not await db.scalar(text("SELECT to_regclass('component_transfer_reasons')"))
         assert not await db.scalar(
             text(
-                "SELECT count(*) FROM information_schema.columns WHERE table_name = "
-                "'otp_admissions' AND column_name = 'inbound_transfer_id'"
+                "SELECT count(*) FROM information_schema.columns WHERE table_schema = "
+                "current_schema() AND table_name = 'otp_admissions' "
+                "AND column_name = 'inbound_transfer_id'"
             )
         )
         assert await db.scalar(select(func.count()).select_from(Permission)) == 53
@@ -178,11 +181,11 @@ async def test_stage16_roundtrip_without_stage16_data(world):
         assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 100
         assert await db.scalar(text("SELECT count(*) FROM otp_admissions")) == 1
     await w.env.migrate()
-    assert await version(w) == STAGE16
+    assert await version(w) == HEAD
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 58
-        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 29
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 110
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 61
+        assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 127
         # The upgrade changes no existing data and writes no audit events.
         assert await db.scalar(text("SELECT count(*) FROM otp_admissions")) == 1
         assert not await db.scalar(

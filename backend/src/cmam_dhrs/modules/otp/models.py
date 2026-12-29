@@ -452,6 +452,10 @@ class OtpExitRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Ch 7 (p.67) monitoring items, as written; allowed only for the matching category.
     cause_of_death_as_recorded: Mapped[str | None] = mapped_column(String(500))
     default_reason_as_recorded: Mapped[str | None] = mapped_column(String(500))
+    # Stage 17 (P23): the date on which a defaulter was known to be alive (2016 7.1, p.80
+    # "Defaulter-Confirmed"). Entered by staff, only for the defaulter category; never filled
+    # from a home visit. A date means confirmed, no date means unconfirmed.
+    defaulter_confirmed_on: Mapped[date | None]
     # True when recording this exit closed the CMAM Episode (P2); drives close-date corrections.
     episode_closed_by_exit: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
@@ -462,4 +466,190 @@ class OtpExitRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     exit_category: Mapped[ReferenceValue] = relationship(
         foreign_keys=[exit_category_id], lazy="raise"
+    )
+
+
+HOME_VISIT_STATUSES = ("requested", "completed", "cancelled")
+HOME_VISIT_CHILD_STATUSES = ("alive", "died", "not_known")
+HOME_VISIT_TEXT_LIMITS = {
+    "request_note_as_recorded": 1000,
+    "assigned_to_name_as_recorded": 200,
+    "visited_by_name_as_recorded": 200,
+    "findings_as_recorded": 1000,
+    "agreed_plan_as_recorded": 1000,
+    "cancellation_reason_as_recorded": 500,
+}
+
+
+class OtpHomeVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A home follow-up of one OTP admission (2010 p.29, Table 4.13 and p.45-48).
+
+    Not an OTP visit: ``otp_follow_up_visits`` are visits to the OTP. Requested, made and
+    reported by people outside the system (P26); a user records the names and what they reported.
+    Recording a home visit never changes an enrollment, exit, transfer or visit (P28).
+    """
+
+    __tablename__ = "otp_home_visits"
+    __table_args__ = (
+        CheckConstraint(_in("status", HOME_VISIT_STATUSES), name="status_valid"),
+        CheckConstraint(
+            "child_status IS NULL OR " + _in("child_status", HOME_VISIT_CHILD_STATUSES),
+            name="child_status_valid",
+        ),
+        CheckConstraint(
+            "(status = 'completed') = (visited_on IS NOT NULL) "
+            "AND (status = 'completed') = (visited_by_name_as_recorded IS NOT NULL) "
+            "AND (status = 'completed') = (child_status IS NOT NULL)",
+            name="completed_fields_consistent",
+        ),
+        CheckConstraint(
+            "status = 'completed' OR "
+            "(findings_as_recorded IS NULL AND agreed_plan_as_recorded IS NULL)",
+            name="result_text_only_completed",
+        ),
+        CheckConstraint(
+            "(status = 'cancelled') = (cancelled_on IS NOT NULL) "
+            "AND (status = 'cancelled') = (cancellation_reason_as_recorded IS NOT NULL)",
+            name="cancelled_fields_consistent",
+        ),
+        CheckConstraint(
+            "(status = 'requested') = (closed_by_user_id IS NULL)", name="closed_by_consistent"
+        ),
+        CheckConstraint(
+            "visited_on IS NULL OR visited_on >= requested_on", name="visited_on_ordered"
+        ),
+        CheckConstraint(
+            "cancelled_on IS NULL OR cancelled_on >= requested_on", name="cancelled_on_ordered"
+        ),
+        *(
+            CheckConstraint(_bounded_text(column, limit), name=f"{column}_valid")
+            for column, limit in HOME_VISIT_TEXT_LIMITS.items()
+        ),
+        Index(
+            "uq_otp_home_visits_admission_requested",
+            "otp_admission_id",
+            unique=True,
+            postgresql_where=text("status = 'requested'"),
+        ),
+        Index("ix_otp_home_visits_admission", "otp_admission_id", "requested_on", "id"),
+        Index("ix_otp_home_visits_status", "status", "requested_on"),
+        Index("ix_otp_home_visits_transfer", "component_transfer_id"),
+        Index("ix_otp_home_visits_visit", "otp_follow_up_visit_id"),
+    )
+
+    otp_admission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_admissions.id", ondelete="RESTRICT"), nullable=False
+    )
+    # Missing patient (P27): the transfer the child was sent on from this admission.
+    component_transfer_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("component_transfers.id", ondelete="RESTRICT")
+    )
+    # The OTP visit (for example an "absent" column) that led to the request.
+    otp_follow_up_visit_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("otp_follow_up_visits.id", ondelete="RESTRICT")
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    requested_on: Mapped[date] = mapped_column(nullable=False)
+    request_note_as_recorded: Mapped[str | None] = mapped_column(String(1000))
+    assigned_to_name_as_recorded: Mapped[str | None] = mapped_column(String(200))
+    visited_on: Mapped[date | None]
+    visited_by_name_as_recorded: Mapped[str | None] = mapped_column(String(200))
+    child_status: Mapped[str | None] = mapped_column(String(16))
+    findings_as_recorded: Mapped[str | None] = mapped_column(String(1000))
+    # 2010 p.48: "a plan of continued care which is acceptable to the caregiver".
+    agreed_plan_as_recorded: Mapped[str | None] = mapped_column(String(1000))
+    cancelled_on: Mapped[date | None]
+    cancellation_reason_as_recorded: Mapped[str | None] = mapped_column(String(500))
+    requested_by_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT"), nullable=False
+    )
+    closed_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT")
+    )
+
+
+class OtpHomeVisitReason(UUIDPrimaryKeyMixin, Base):
+    """Why the home visit was requested (ng_home_visit_reason); at least one per visit."""
+
+    __tablename__ = "otp_home_visit_reasons"
+    __table_args__ = (
+        UniqueConstraint("home_visit_id", "reason_id"),
+        Index("ix_otp_home_visit_reasons_reason", "reason_id"),
+    )
+
+    home_visit_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_home_visits.id", ondelete="RESTRICT"), nullable=False
+    )
+    reason_id: Mapped[UUID] = mapped_column(
+        ForeignKey("reference_values.id", ondelete="RESTRICT"), nullable=False
+    )
+
+
+class OtpHomeVisitAbsenceReason(UUIDPrimaryKeyMixin, Base):
+    """A reason for not attending found at a completed visit (ng_non_attendance_reason)."""
+
+    __tablename__ = "otp_home_visit_absence_reasons"
+    __table_args__ = (
+        UniqueConstraint("home_visit_id", "reason_id"),
+        Index("ix_otp_home_visit_absence_reasons_reason", "reason_id"),
+    )
+
+    home_visit_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_home_visits.id", ondelete="RESTRICT"), nullable=False
+    )
+    reason_id: Mapped[UUID] = mapped_column(
+        ForeignKey("reference_values.id", ondelete="RESTRICT"), nullable=False
+    )
+
+
+class OtpExitFollowUpReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Later news about an exit: an unconfirmed defaulter found to have died (P24).
+
+    2016 7.1 (p.80) and 7.5 (p.83): reported in the "change of category" section, not by
+    changing the exit. The exit, enrollment, Episode and Patient do not change. A report entered
+    in error is withdrawn, never deleted. The neutral table name keeps audit events from
+    revealing a death.
+    """
+
+    __tablename__ = "otp_exit_follow_up_reports"
+    __table_args__ = (
+        CheckConstraint("died_on IS NULL OR died_on <= learned_on", name="died_on_ordered"),
+        CheckConstraint(
+            "(withdrawn_on IS NULL) = (withdrawn_by_user_id IS NULL) "
+            "AND (withdrawn_on IS NULL) = (withdrawal_reason_as_recorded IS NULL)",
+            name="withdrawal_consistent",
+        ),
+        CheckConstraint(
+            _bounded_text("cause_of_death_as_recorded", 500), name="cause_of_death_valid"
+        ),
+        CheckConstraint(
+            _bounded_text("withdrawal_reason_as_recorded", 500), name="withdrawal_reason_valid"
+        ),
+        Index(
+            "uq_otp_exit_follow_up_reports_exit_active",
+            "otp_exit_record_id",
+            unique=True,
+            postgresql_where=text("withdrawn_on IS NULL"),
+        ),
+        Index("ix_otp_exit_follow_up_reports_exit", "otp_exit_record_id", "created_at", "id"),
+        Index("ix_otp_exit_follow_up_reports_home_visit", "otp_home_visit_id"),
+    )
+
+    otp_exit_record_id: Mapped[UUID] = mapped_column(
+        ForeignKey("otp_exit_records.id", ondelete="RESTRICT"), nullable=False
+    )
+    learned_on: Mapped[date] = mapped_column(nullable=False)
+    # Optional: the family may not know the date.
+    died_on: Mapped[date | None]
+    cause_of_death_as_recorded: Mapped[str | None] = mapped_column(String(500))
+    otp_home_visit_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("otp_home_visits.id", ondelete="RESTRICT")
+    )
+    withdrawn_on: Mapped[date | None]
+    withdrawn_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT")
+    )
+    withdrawal_reason_as_recorded: Mapped[str | None] = mapped_column(String(500))
+    recorded_by_user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT"), nullable=False
     )

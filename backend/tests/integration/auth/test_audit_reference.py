@@ -26,6 +26,8 @@ from cmam_dhrs.modules.reference_data.models import ReferenceSet, ReferenceValue
 from cmam_dhrs.modules.staff.models import StaffProfile
 
 OTP_AND_SFP_SETS = [
+    "ng_home_visit_reason",
+    "ng_non_attendance_reason",
     "ng_otp_appetite",
     "ng_otp_conjunctivae_palmar_coloration",
     "ng_otp_consciousness",
@@ -279,6 +281,8 @@ async def test_reference_reads_lifecycle_sorting_unicode_and_audits(
         auth_env, headers, "GET", REF + "/sets", params={"page_size": 100}
     )
     assert [item["code"] for item in remaining_sets["items"]] == [
+        "ng_home_visit_reason",
+        "ng_non_attendance_reason",
         "ng_otp_appetite",
         "ng_otp_conjunctivae_palmar_coloration",
         "ng_otp_consciousness",
@@ -719,7 +723,7 @@ async def test_stage5_roundtrip_seed_metadata_and_preserved_prior_data(auth_env,
     await auth_env.migrate()
     async with auth_env.database.session_factory() as db, db.begin():
         assert (
-            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 58
+            await db.scalar(select(func.count()).select_from(Permission)) == len(PERMISSIONS) == 61
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == len(PERMISSIONS)
         assert (

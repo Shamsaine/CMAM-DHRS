@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -165,3 +165,35 @@ class OtpVisitDetail(OtpVisitView):
 
 class OtpVisitPage(Page[OtpVisitView]):
     admission: OtpAdmissionDetail
+
+
+class OtpAbsenceCreate(StrictVisitInput):
+    """One "absent" column of the OTP card (Annex 6 legend "A= absent"), recorded by staff."""
+
+    absence_date: date
+    visit_number: PositiveInt | None = None
+
+
+class OtpAttendanceFacts(BaseModel):
+    """Plain facts computed on read (Stage 17, P21-P22); never compared with a rule value.
+
+    A count of 0 does not mean that the child attended: a missed session that nobody recorded
+    is not counted, but ``last_attended_on`` stays old.
+    """
+
+    last_attended_on: date
+    # Null when the OTP enrollment has ended.
+    days_since_last_attended: int | None
+    recorded_consecutive_absences: int
+    last_recorded_absence_on: date | None
+    enrollment_status: Literal["active", "ended"]
+
+
+class OtpAttendance(OtpAttendanceFacts):
+    otp_admission_id: UUID
+    admission_date: date
+
+
+class OtpAbsenceRecorded(BaseModel):
+    visit: OtpVisitDetail
+    attendance: OtpAttendanceFacts

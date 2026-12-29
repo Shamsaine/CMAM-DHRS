@@ -972,18 +972,38 @@ class TransferService:
                     400,
                 )
             await self._check_outcome_date(transfer, body.died_on)
-            episode = await self.db.get(CmamEpisode, transfer.episode_id)
-            if episode.closed_on is not None:
-                raise transfer_error(
-                    "TRANSFER_EPISODE_CLOSED",
-                    "The child's CMAM Episode is closed; a death in transit cannot be recorded.",
-                )
+            episode = await self.db.get(CmamEpisode, transfer.episode_id, populate_existing=True)
+            after_closure = episode.closed_on is not None
+            if after_closure:
+                # Stage 17 (P29, O38): staff closed the Episode manually after "not arrived".
+                # The death is recorded; the Episode stays closed and is never reopened.
+                if transfer.status != NOT_ARRIVED:
+                    raise transfer_error(
+                        "TRANSFER_EPISODE_CLOSED",
+                        "The child's CMAM Episode is closed; a death in transit cannot be "
+                        "recorded.",
+                    )
+                # A later Episode means the child reached care again. Nothing about it is named.
+                if await self._later_episode_exists(episode):
+                    raise transfer_error(
+                        "TRANSFER_DEATH_NOT_ALLOWED",
+                        "A death in transit cannot be recorded for this transfer.",
+                    )
             await self._set_outcome(transfer, DIED_IN_TRANSIT, body.died_on, user_id)
+            transfer.death_recorded_after_closure = after_closure
             if from_otp:
                 row = await self._source_admission_row(transfer, lock=True)
                 await self.exits.record_death_in_transit(
-                    user_id, row, body.died_on, body.cause_of_death_as_recorded
+                    user_id,
+                    row,
+                    body.died_on,
+                    body.cause_of_death_as_recorded,
+                    after_closure=after_closure,
                 )
+            elif after_closure:
+                # The close date moves only when the death is later than the closure.
+                if body.died_on > episode.closed_on:
+                    await self.cmam.correct_episode_close_date(episode.id, body.died_on, user_id)
             elif not await self.cmam.has_active_enrollment(episode.id):
                 await self.cmam.close_episode(episode.id, body.died_on, user_id)
                 transfer.episode_closed_by_outcome = True
@@ -995,6 +1015,20 @@ class TransferService:
                 transfer.origin_location_id or transfer.destination_location_id,
             )
             return await self.slip(transfer)
+
+    async def _later_episode_exists(self, episode):
+        return (
+            await self.db.scalar(
+                select(CmamEpisode.id)
+                .where(
+                    CmamEpisode.patient_id == episode.patient_id,
+                    CmamEpisode.id != episode.id,
+                    CmamEpisode.opened_on >= episode.opened_on,
+                )
+                .limit(1)
+            )
+            is not None
+        )
 
     async def cancel(self, actor, transfer_id, body):
         """Cancel an unresolved transfer (P12). From OTP the same enrollment is restored."""
@@ -1197,12 +1231,24 @@ class TransferService:
             if "outcome_date" in changed and transfer.status == DIED_IN_TRANSIT:
                 if from_otp:
                     await self.exits.correct_death_in_transit_date(
-                        user_id, row, transfer.outcome_date
+                        user_id,
+                        row,
+                        transfer.outcome_date,
+                        after_closure=transfer.death_recorded_after_closure,
                     )
                 elif transfer.episode_closed_by_outcome:
                     await self.cmam.correct_episode_close_date(
                         transfer.episode_id, transfer.outcome_date, user_id
                     )
+                elif transfer.death_recorded_after_closure:
+                    # Stage 17 (P29): move the manual closure later when needed, never earlier.
+                    episode = await self.db.get(
+                        CmamEpisode, transfer.episode_id, populate_existing=True
+                    )
+                    if transfer.outcome_date > episode.closed_on:
+                        await self.cmam.correct_episode_close_date(
+                            episode.id, transfer.outcome_date, user_id
+                        )
             transfer.updated_at = utc_now()
             await self.db.flush()
             await self._audit(

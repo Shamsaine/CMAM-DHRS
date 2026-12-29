@@ -1,4 +1,4 @@
-"""Read-only guidance for the OTP exit, readmission and transfer forms (hints only).
+"""Read-only guidance for the OTP exit, readmission, transfer and follow-up forms (hints only).
 
 Shows staff the provisional guideline values from the clinical rule set in force for
 outpatient_care, verbatim, next to the form. No patient id is accepted, no patient data is read
@@ -44,11 +44,24 @@ TOPICS = {
             "otp.missing_patient.transfer_days",
         ),
     ),
+    # Stage 17: shown beside absences and home visits; never evaluated (P21).
+    "follow-up": (
+        "otp.visits.read",
+        (
+            "otp.absence.home_visit_after_consecutive",
+            "otp.defaulter.consecutive_absences",
+            "otp.home_visit.criteria",
+            "otp.missing_patient.transfer_days",
+            "otp.returned_defaulter.window_months",
+        ),
+    ),
 }
 NOTE = (
     "Provisional guidance from the clinical rule set in force, shown verbatim for reference. "
     "These values were not applied to this child: the system does not choose, suggest or "
-    "validate an exit category, a readmission or a transfer from them."
+    "validate an exit category, a readmission or a transfer from them, and it does not record "
+    "an absence, count it against them, mark a child absent, defaulter or missing, or request a "
+    "home visit."
 )
 
 
@@ -63,7 +76,7 @@ class GuidanceValue(BaseModel):
 
 
 class OtpGuidance(BaseModel):
-    topic: Literal["exit", "readmission", "transfer"]
+    topic: Literal["exit", "readmission", "transfer", "follow-up"]
     component_code: str
     rule_set_code: str | None
     rule_set_status: str | None

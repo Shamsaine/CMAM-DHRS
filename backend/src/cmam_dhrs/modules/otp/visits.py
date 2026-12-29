@@ -5,6 +5,7 @@ from cmam_dhrs.modules.access.service import AccessService
 from cmam_dhrs.modules.audit.events import EventCode
 from cmam_dhrs.modules.audit.service import AuditService
 from cmam_dhrs.modules.cmam.models import ComponentEnrollment, ProgrammeComponent
+from cmam_dhrs.modules.otp.attendance import facts_for
 from cmam_dhrs.modules.otp.exceptions import otp_error
 from cmam_dhrs.modules.otp.forms import VISIT_REFERENCES
 from cmam_dhrs.modules.otp.models import OtpAdmission, OtpFollowUpVisit
@@ -12,6 +13,10 @@ from cmam_dhrs.modules.otp.references import choice as _choice
 from cmam_dhrs.modules.otp.references import resolve_reference
 from cmam_dhrs.modules.otp.service import COMPONENT_CODE, OtpAdmissionService
 from cmam_dhrs.modules.otp.visit_schemas import (
+    OtpAbsenceCreate,
+    OtpAbsenceRecorded,
+    OtpAttendance,
+    OtpAttendanceFacts,
     OtpVisitCorrection,
     OtpVisitCreate,
     OtpVisitDetail,
@@ -171,37 +176,97 @@ class OtpFollowUpVisitService:
 
     async def create(self, actor, admission_id, body: OtpVisitCreate):
         async with self.access.scoped_mutation(actor):
-            row = await self._visible_admission(actor.user.id, admission_id, CREATE, lock=True)
-            admission, enrollment, episode, patient, _, location = row
-            await self.access.require(actor.user.id, CREATE, location.id)
-            # Recording safeguard only; no lifecycle rule is added or changed here.
-            if enrollment.ended_on is not None or episode.closed_on is not None:
-                raise otp_error(
-                    "OTP_VISIT_ENROLLMENT_ENDED",
-                    "New follow-up visits require an active OTP (outpatient care) enrollment.",
-                )
-            self._validate_date(body.visit_date, enrollment.enrolled_on)
-            references = {
-                field: await self._reference(field, getattr(body, field), admission.form_version)
-                for field in VISIT_REFERENCES
-            }
-            visit = OtpFollowUpVisit(
-                otp_admission_id=admission.id,
-                **body.model_dump(exclude=set(VISIT_REFERENCES)),
+            row, visit = await self._create(actor, admission_id, body)
+            return self._detail(row, visit)
+
+    async def record_absence(self, actor, admission_id, body: OtpAbsenceCreate):
+        """Stage 17 (P21): one "absent" column of the OTP card (Annex 6 legend "A= absent").
+
+        Written through the same internal function as an ordinary visit; there is no absence
+        table. Nothing is created for a missed session and nothing is compared with any count.
+        """
+        async with self.access.scoped_mutation(actor):
+            visit_body = OtpVisitCreate(
+                visit_date=body.absence_date,
+                visit_number=body.visit_number,
+                visit_outcome_code="absent",
             )
-            for field, value in references.items():
-                setattr(visit, VISIT_REFERENCES[field][0], value)
-            self.db.add(visit)
-            await self.db.flush()
-            await self.audit.record_event(
-                EventCode.OTP_VISIT_CREATED,
-                actor_user_id=actor.user.id,
-                resource_type="otp_follow_up_visit",
-                resource_id=visit.id,
-                location_id=location.id,
-                details=self._details(visit, admission, patient, enrollment),
+            row, visit = await self._create(actor, admission_id, visit_body, absence=True)
+            return OtpAbsenceRecorded(
+                visit=self._detail(row, visit),
+                attendance=await self._facts(row),
             )
-            return self._detail(row, await self._load_visit(visit.id))
+
+    async def _facts(self, row):
+        admission, enrollment, *_ = row
+        facts = await facts_for(self.db, admission.id)
+        ended = enrollment.ended_on is not None
+        return OtpAttendanceFacts(
+            last_attended_on=facts["last_attended_on"],
+            days_since_last_attended=(
+                None if ended else (utc_now().date() - facts["last_attended_on"]).days
+            ),
+            recorded_consecutive_absences=facts["recorded_consecutive_absences"],
+            last_recorded_absence_on=facts["last_recorded_absence_on"],
+            enrollment_status="ended" if ended else "active",
+        )
+
+    async def attendance(self, actor, admission_id):
+        """Plain attendance facts of one OTP admission (computed on read, never compared)."""
+        async with self.db.begin():
+            row = await self._visible_admission(actor.user.id, admission_id, READ)
+            return OtpAttendance(
+                otp_admission_id=row[0].id,
+                admission_date=row[1].enrolled_on,
+                **(await self._facts(row)).model_dump(),
+            )
+
+    async def _create(self, actor, admission_id, body: OtpVisitCreate, *, absence=False):
+        """The single internal visit writer (ordinary visits and absences)."""
+        row = await self._visible_admission(actor.user.id, admission_id, CREATE, lock=True)
+        admission, enrollment, episode, patient, _, location = row
+        await self.access.require(actor.user.id, CREATE, location.id)
+        # Recording safeguard only; no lifecycle rule is added or changed here.
+        if enrollment.ended_on is not None or episode.closed_on is not None:
+            raise otp_error(
+                "OTP_VISIT_ENROLLMENT_ENDED",
+                "New follow-up visits require an active OTP (outpatient care) enrollment.",
+            )
+        self._validate_date(body.visit_date, enrollment.enrolled_on)
+        # The admission row lock serialises writers, so the check below is race-free.
+        if absence and await self.db.scalar(
+            select(OtpFollowUpVisit.id)
+            .where(
+                OtpFollowUpVisit.otp_admission_id == admission.id,
+                OtpFollowUpVisit.visit_date == body.visit_date,
+            )
+            .limit(1)
+        ):
+            raise otp_error(
+                "OTP_VISIT_DATE_TAKEN",
+                "This OTP admission already has a visit on that date; correct it instead.",
+            )
+        references = {
+            field: await self._reference(field, getattr(body, field), admission.form_version)
+            for field in VISIT_REFERENCES
+        }
+        visit = OtpFollowUpVisit(
+            otp_admission_id=admission.id,
+            **body.model_dump(exclude=set(VISIT_REFERENCES)),
+        )
+        for field, value in references.items():
+            setattr(visit, VISIT_REFERENCES[field][0], value)
+        self.db.add(visit)
+        await self.db.flush()
+        await self.audit.record_event(
+            EventCode.OTP_VISIT_CREATED,
+            actor_user_id=actor.user.id,
+            resource_type="otp_follow_up_visit",
+            resource_id=visit.id,
+            location_id=location.id,
+            details=self._details(visit, admission, patient, enrollment),
+        )
+        return row, await self._load_visit(visit.id)
 
     async def list_for_admission(
         self, actor, admission_id, pagination: PaginationParams, filters: OtpVisitFilters

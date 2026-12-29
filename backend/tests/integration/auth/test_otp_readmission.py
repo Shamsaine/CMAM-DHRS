@@ -345,6 +345,8 @@ async def test_history_lists_newest_first_with_plain_facts(world):
     assert oldest["exit"] == {
         "exit_category": {"code": "recovered", "label": "Recovered"},
         "exit_date": "2025-04-28",
+        "defaulter_confirmation": None,
+        "death_reported": False,
     }
     assert oldest["episode"] == {
         "id": first["episode"]["id"],

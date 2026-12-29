@@ -37,3 +37,10 @@ async def readmission_guidance(actor: CurrentUser, service: Service):
 async def transfer_guidance(actor: CurrentUser, service: Service):
     """Provisional referral and missing-patient values, verbatim; never applied to a child."""
     return await service.guidance(actor, "transfer")
+
+
+@router.get("/follow-up", response_model=OtpGuidance)
+async def follow_up_guidance(actor: CurrentUser, service: Service):
+    """Provisional absence, defaulter, home-visit and missing-patient values, verbatim; never
+    applied to a child."""
+    return await service.guidance(actor, "follow-up")

@@ -922,6 +922,8 @@ async def test_openapi_lists_transfer_routes_and_no_delete(world):
     }
     for path, methods in expected.items():
         assert set(paths[path]) & {"get", "post", "patch", "put", "delete"} == methods, path
-    assert len(paths) == 93
+    # Stage 17 adds 12 paths (follow-up list, absences, attendance, home visits, defaulters,
+    # death reports and follow-up guidance).
+    assert len(paths) == 105
     for name in ("OtpTransferCreate", "TransferCorrection", "InboundOtpAdmissionCreate"):
         assert schema["components"]["schemas"][name].get("additionalProperties") is False

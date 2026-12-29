@@ -2126,7 +2126,8 @@ exists now. OTP to SFP after recovery stays a discharge with `referred_to_sfp` (
   end match. The exit is then corrected only through the transfer (PATCH on the exit for date or
   category returns 409 `OTP_EXIT_MANAGED_BY_TRANSFER`; its cause of death can still change).
   **From SC:** the outcome only. Either way the Episode closes on that date if no other
-  enrollment is active.
+  enrollment is active. (Stage 17 also allows it after "not arrived" and a manual closure; see
+  "Two death fixes" below.)
 - **Cancel:** from OTP, `CmamService.reinstate_component_enrollment` restores the same enrollment
   (clears `ended_on` and `ended_by_user_id`, audits `CMAM.COMPONENT_ENROLLMENT_REINSTATED`); it
   refuses when the Episode is closed or another outpatient enrollment is active. It is used only
@@ -2238,9 +2239,225 @@ transfer record exists, naming the kind of data only. The `inbound_transfer_id` 
 declared `use_alter` because `component_transfers`, `otp_admissions` and
 `otp_follow_up_visits` reference each other.
 
-### Deferred workflow inventory (updated for Stage 17)
+### Deferred workflow inventory (updated for Stage 17; superseded by the Stage 17 section)
 
 | Stage | Workflow |
 | --- | --- |
 | 17 | Applying clinical rules (as listed for Stage 15), including absentee, defaulter, missing-patient and home-visit work. It can rely on: transfer statuses and dates, `days_since_transfer`, `not_arrived` as a staff fact, refusals with their referral date, and the 7-day and 4-week guidance values. It must not reinterpret a pending transfer as an absence. |
 | Not scheduled | Inpatient admission, care and discharge, and refusal of SC → OTP transfer (2016 p.80); children sent to SC before any OTP admission (O33); a facility-service register (O34); SFP transfer pairs; notifications and messaging; printing the slip; the Annex 9 report (O39); HIV information on transfer (O36); plus the Stage 15 "not scheduled" list. |
+
+## Stage 17 - Absentees, defaulters, missing patients and home visits
+
+Staff record absences, home visits, defaulter confirmation and deaths learned later; the system
+keeps the records consistent and shows plain facts. It is **not** a follow-up engine. It never
+records an absence for a missed session, never marks a child as absentee, defaulter or missing,
+never compares a count or a date with 2, 3, 7, 14 or 21 or with the 2-month window, never
+suggests or requests a home visit (not even from a visit outcome), never fills
+`defaulter_confirmed_on`, never creates or changes an exit, and never changes the Patient
+record. Defaults for the open questions are P21-P30 in the
+[decision register](../docs/decisions/clinical-decision-register.md). Source mapping:
+[NG-Follow-Up-Home-Visit-mapping.md](../docs/source_forms/NG-Follow-Up-Home-Visit-mapping.md).
+
+### Two death fixes (Stage 16 behaviour changed)
+
+- **Death in transit after a manual closure (P29, answers O38 pending MO).** After "not
+  arrived", staff may close the Episode manually; the death can now still be recorded on that
+  transfer. It is refused (409 `TRANSFER_DEATH_NOT_ALLOWED`, naming no record or site) when the
+  Patient has another Episode opened on or after this Episode's opening date: the child reached
+  care again. From OTP the existing "died" exit is created and the enrollment end moves to the
+  date of death; from the SC the outcome only. The Episode **stays closed and is never
+  reopened**. Its close date moves to the date of death only when the death is later than the
+  closure (`CmamService.correct_episode_close_date`, after the enrollment end has moved); an
+  earlier death leaves it. `episode_closed_by_exit` and `episode_closed_by_outcome` stay false.
+  Correcting `died_on` follows the same rule: the close date moves later when needed, never
+  earlier. A death on a transfer that is not `not_arrived` in a closed Episode keeps the Stage 16
+  refusal (`TRANSFER_EPISODE_CLOSED`).
+- **Why a marker column.** An SFP exit never closes an Episode, so today a closed Episode with a
+  `not_arrived` transfer was closed manually. But a manual close after an SFP exit looks the same
+  in the data, and a later correction of `died_on` must know whether the death was recorded
+  after a closure. The server-set boolean `component_transfers.death_recorded_after_closure`
+  says so (check: only on `died_in_transit` rows not closed by the outcome). It is not in any
+  request or response.
+- **Date of death and absences (P30).** For the exit category "died" the date is compared only
+  with the latest visit whose outcome is not `absent` or `defaulter`: a child may have died
+  before the absences were recorded. Other categories keep the Stage 15 rule (not before the
+  latest visit). A correction that changes the category to or from "died" re-validates the final
+  date against the final category, even when `exit_date` is not in the request. Transfer dates
+  keep their rules.
+
+### Absences and attendance facts
+
+`POST /api/v1/otp/admissions/{id}/absences` (`otp.visits.create`) takes `absence_date` and an
+optional `visit_number` and writes an ordinary `otp_follow_up_visits` row with outcome `absent`
+(Annex 6 "A= absent") through the same internal function as the visit endpoint, with the same
+rules (active enrollment, not before admission, not in the future). It returns 409
+`OTP_VISIT_DATE_TAKEN` when the admission already has a visit on that date, checked under the
+admission row lock. It is audited as `OTP.VISIT_CREATED` and corrected with the visit PATCH. The
+ordinary visit endpoint is unchanged (it still allows several visits on one date).
+
+Attendance facts are computed on read by one shared query (`modules/otp/attendance.py`) and
+stored nowhere:
+
+- A visit counts as **attended** unless its outcome is `absent`, `defaulter` or `died`; a visit
+  with no outcome counts as attended.
+- `last_attended_on`: the latest of the admission date and the attended visit dates.
+- `recorded_consecutive_absences`: the number of distinct dates after `last_attended_on` with
+  outcome `absent` or `defaulter`. A date with both an attended visit and an absence counts as
+  attended. **A count of 0 does not mean the child attended:** a missed session nobody recorded
+  is not counted.
+- `last_recorded_absence_on`; `days_since_last_attended` (null once the enrollment has ended);
+  `enrollment_status`.
+- Facts belong to one OTP admission and restart with the next one; days in transit are not
+  absences. `GET /api/v1/otp/admissions/{id}/attendance` (`otp.visits.read`) returns them.
+
+Example: admitted 3 March; visits 10 March absent, 17 March (no outcome), 24 March absent twice,
+31 March defaulter → `last_attended_on` 17 March, 2 consecutive absences, last absence 31 March.
+
+### Follow-up list
+
+`GET /api/v1/otp/follow-up-list` (`otp.visits.read`), scoped by the enrollment's service
+location **before counting**. Only children with an **active** `outpatient_care` enrollment in an
+**open** Episode appear. A transferred child has an ended enrollment, whatever the transfer
+status (pending, not arrived, arrived, died), so is never listed: transferred children are not
+absentees or defaulters. After a cancelled transfer the restored enrollment appears again; after
+a receipt only the receiving site lists the child, with facts counted from the new admission.
+Exited children never appear. **Missing patients** come from
+`GET /api/v1/transfers?status=not_arrived` and are followed up by the sending site (P27).
+
+Filters, all chosen by the caller (the server has no threshold): `service_location_id`,
+`min_recorded_consecutive_absences`, `last_attended_before`, `has_open_home_visit` (needs
+`otp.home_visits.read` somewhere, else 403). Order: oldest `last_attended_on` first, then the
+admission id. Items carry the child's name and sex, registration number, site, admission date,
+the facts, the card's community health worker name, and `open_home_visit_id` only where the caller
+holds `otp.home_visits.read` at that site (`home_visits_visible`). No phone or caregiver.
+**Query cost:** the list runs a fixed number of statements whatever the page size (two for the
+data: count and page, with the facts as a grouped subquery joined once), plus the access checks;
+measured equal for 5 and 50 rows by a test.
+
+### Home visits
+
+Tables `otp_home_visits`, `otp_home_visit_reasons` (at least one, `ng_home_visit_reason`) and
+`otp_home_visit_absence_reasons` (optional, completed visits only, `ng_non_attendance_reason`).
+Any OTP admission may have one, whatever its state (P25). At most one `requested` visit per
+admission (partial unique index, and the admission row lock). Volunteers do not use the system:
+a user records the volunteer's or worker's name and what they reported (P26).
+
+| Status | Fields |
+| --- | --- |
+| `requested` | `requested_on` (≥ admission date, not future), reasons, optional note, assignee name, optional links to a transfer from this admission (an SC return through its parent; not cancelled or refused) and to a visit of the same admission |
+| `completed` | plus `visited_on` (≥ `requested_on`, not future), `visited_by_name_as_recorded`, `child_status` (`alive`, `died`, `not_known` when nobody was found), optional findings, agreed plan, reasons for not attending |
+| `cancelled` | plus `cancelled_on` and `cancellation_reason_as_recorded` |
+
+`death_of_child` as a reason for not attending requires `child_status` `died` (400). A home visit
+**changes nothing else** (P28): no enrollment, exit, transfer, visit or Patient. When
+`child_status` is `died` the detail carries one **hint**, computed on read and never stored or
+audited: `RECORD_OTP_EXIT_DIED` (enrollment still active), `RECORD_DEATH_IN_TRANSIT` (a transfer
+from this admission is unresolved) or `RECORD_DEATH_REPORT` (a defaulter exit without an active
+death report). Nothing is performed.
+
+**Contact:** the detail shows the child's name and the current primary caregiver's name and phone,
+read live, to a caller who can read the Patient through the existing rule. Lists never carry a
+phone or caregiver. No address is stored (O20). `visible_patient_predicate` is unchanged.
+
+### Defaulter confirmation, death reports and the defaulter list
+
+- **Confirmation (P23):** `otp_exit_records.defaulter_confirmed_on`, only on a defaulter exit, on
+  create or exit PATCH (null clears it). Not before `last_attended_on`, not in the future; it may
+  precede the exit date. The exit view shows `defaulter_confirmation`: `confirmed`,
+  `unconfirmed` or null (other categories). A home visit finding the child alive never fills it.
+- **Death report (P24):** `otp_exit_follow_up_reports`, a death learned after a defaulter exit.
+  The exit, enrollment, Episode and Patient do not change. `learned_on` (≥ exit date, not
+  future), optional `died_on` (≥ last attendance, ≤ `learned_on`, may precede the exit date),
+  cause as recorded, optional link to a completed home visit of the same admission that found the
+  child dead. Only on a defaulter exit with no confirmation date; refused with 409
+  `OTP_EXIT_FOLLOW_UP_NOT_ALLOWED` (naming nothing) when the Patient has another OTP or SFP
+  admission dated on or after the exit date. At most one active report per exit; a withdrawn
+  report stays readable in the exit detail (`withdrawn_death_reports`) and a new one may then be
+  recorded. While a report is active, PATCH of the exit's category, date or confirmation returns
+  409 `OTP_EXIT_FOLLOW_UP_ACTIVE`, and the cited home visit keeps `child_status` `died`. An
+  **error** in the exit is still corrected with the exit PATCH (defaulter → died); **later news**
+  is a death report. A report never blocks a new admission; staff withdraw it if the child comes
+  back. The closure lock order (`lock_for_episode_closure`) is taken first.
+- **Defaulter list:** `GET /api/v1/otp/defaulters` (`otp.exits.read`, scoped before counting).
+  Filters `service_location_id`, `exit_date_from/to`, `confirmation`, `death_reported`. Items:
+  ids, name, sex, registration number, site, exit date, `days_since_exit` (a plain number; never
+  compared with the 2-month window), reason as recorded, confirmation, `death_reported`, the
+  latest home visit (date and status) only with `otp.home_visits.read` at the site, and
+  `returned_admission_id` only when a later admission linked through `previous_otp_admission_id`
+  is readable by the caller.
+- The admissions history gains `defaulter_confirmation` and `death_reported` where the exit is
+  visible.
+
+### Endpoints added
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/v1/otp/admissions/{admission_id}/absences` | `otp.visits.create` |
+| GET | `/api/v1/otp/admissions/{admission_id}/attendance` | `otp.visits.read` |
+| GET | `/api/v1/otp/follow-up-list` | `otp.visits.read` (+ `otp.home_visits.read` for the home-visit fields and filter) |
+| POST | `/api/v1/otp/admissions/{admission_id}/home-visits` | `otp.home_visits.create` (request, or completed in one step) |
+| GET | `/api/v1/otp/admissions/{admission_id}/home-visits` | `otp.home_visits.read` |
+| GET | `/api/v1/otp/home-visits` | `otp.home_visits.read` (filters `status`, `service_location_id`, `requested_from/to`, `reason_code`) |
+| GET | `/api/v1/otp/home-visits/{home_visit_id}` | `otp.home_visits.read` |
+| POST | `/api/v1/otp/home-visits/{home_visit_id}/result` | `otp.home_visits.create` (only from requested) |
+| POST | `/api/v1/otp/home-visits/{home_visit_id}/cancel` | `otp.home_visits.create` (only from requested) |
+| PATCH | `/api/v1/otp/home-visits/{home_visit_id}` | `otp.home_visits.correct`; `expected_updated_at` |
+| GET | `/api/v1/otp/defaulters` | `otp.exits.read` |
+| POST | `/api/v1/otp/exits/{exit_id}/death-report` | `otp.exits.create` |
+| PATCH | `/api/v1/otp/exits/{exit_id}/death-report` | `otp.exits.correct`; `expected_updated_at` |
+| POST | `/api/v1/otp/exits/{exit_id}/death-report/withdraw` | `otp.exits.correct`; `expected_updated_at` |
+| GET | `/api/v1/otp/guidance/follow-up` | `otp.visits.read` |
+
+There is no DELETE. Every route returns 401 without a session, 403 when the permission is held
+nowhere and 404 outside scope. Home-visit corrections cover dates, reasons, names, texts,
+`child_status` and links, never the status or admission; fields of another status are refused
+(400 `OTP_HOME_VISIT_FIELD_NOT_ALLOWED`). The follow-up guidance shows
+`otp.absence.home_visit_after_consecutive`, `otp.defaulter.consecutive_absences`,
+`otp.home_visit.criteria`, `otp.missing_patient.transfer_days` and
+`otp.returned_defaulter.window_months` verbatim; the fixed note now also says that the system
+does not record or count absences against them, mark a child, or request a home visit.
+
+**New error codes:** `OTP_HOME_VISIT_NOT_FOUND`, `OTP_EXIT_FOLLOW_UP_NOT_FOUND` (404);
+`OTP_HOME_VISIT_DATE_INVALID`, `OTP_HOME_VISIT_LINK_INVALID`, `OTP_HOME_VISIT_REASON_INVALID`,
+`OTP_HOME_VISIT_FIELD_NOT_ALLOWED`, `OTP_EXIT_CONFIRMATION_DATE_INVALID`,
+`OTP_EXIT_FOLLOW_UP_DATE_INVALID`, `OTP_EXIT_FOLLOW_UP_HOME_VISIT_INVALID` (400);
+`OTP_VISIT_DATE_TAKEN`, `OTP_HOME_VISIT_ALREADY_REQUESTED`, `OTP_HOME_VISIT_STATUS_INVALID`,
+`OTP_HOME_VISIT_VERSION_CONFLICT`, `OTP_EXIT_FOLLOW_UP_NOT_ALLOWED`, `OTP_EXIT_FOLLOW_UP_EXISTS`,
+`OTP_EXIT_FOLLOW_UP_ACTIVE`, `OTP_EXIT_FOLLOW_UP_VERSION_CONFLICT`, `TRANSFER_DEATH_NOT_ALLOWED`
+(409; `OTP_HOME_VISIT_FIELD_NOT_ALLOWED` is 409 when an active death report cites the visit).
+
+> **Warning: free text must never carry HIV status.** Home-visit notes, findings, plans,
+> cancellation reasons and causes of death are shown as written to every reader of the record.
+
+### Permissions, audit and migration
+
+New permissions, granted only to `system_administrator`: `otp.home_visits.read`,
+`otp.home_visits.create`, `otp.home_visits.correct`. There are now 61 permissions, 31 reference
+sets and 127 reference values.
+
+New audit events (category `otp`): `OTP.HOME_VISIT_RECORDED` (request or one-step record),
+`OTP.HOME_VISIT_UPDATED` (result or cancellation), `OTP.HOME_VISIT_CORRECTED`,
+`OTP.EXIT_FOLLOW_UP_RECORDED`, `OTP.EXIT_FOLLOW_UP_CORRECTED`, `OTP.EXIT_FOLLOW_UP_WITHDRAWN`.
+Absences reuse `OTP.VISIT_CREATED`; confirmation changes reuse `OTP.EXIT_CORRECTED`. Metadata holds
+ids and, for home-visit corrections, changed field names only. It **never** holds the child's
+status, the home-visit status, reasons, dates of death, caregiver details, names as written,
+free text or HIV data. Death-report corrections carry ids only (no field names, since `died_on`
+or `cause_of_death_as_recorded` would reveal the subject). An audit reader cannot tell from the
+event code, resource type (`otp_home_visit`, `otp_exit_follow_up_report`) or metadata that a
+child died. New GET routes write no audit event. Every mutation and its audit events commit
+together (a rollback test per mutation).
+
+Migration `b6d2e8f4a913` (parent `e3a8c51f7d29`) creates the four tables, adds
+`otp_exit_records.defaulter_confirmed_on` and `component_transfers.death_recorded_after_closure`
+(server default false, with its check constraint), seeds the two reason sets (17 values,
+deterministic ids, conflict-checked) and the three permissions. It changes no existing data and
+writes no audit events. Its downgrade refuses, naming the kind of data only, while any death
+report, home visit, confirmation date, death recorded after a closure, died exit dated before a
+recorded visit (which the Stage 16 rule would have refused), or Stage 17 audit event exists.
+
+### Deferred workflow inventory (updated for Stage 18)
+
+| Stage | Workflow |
+| --- | --- |
+| 18 | Advisory warnings and clinical rule application: classification, admission and discharge criteria, choosing or checking the exit category, relapse and returned-defaulter windows, non-recovered detection, the Annex 6 weight footnotes and Table 4.13/4.14 weight rows, RUTF ration calculation, dose checks. Import of the WHO 2006 weight-for-height tables (Annex 14) and z-score calculation. It can rely on the Stage 17 attendance facts, home visits, confirmation dates and death reports, and must keep the Stage 17 rule that nothing is recorded or marked automatically. |
+| Not scheduled | A session calendar, expected visit dates and 2-weekly schedules (O40, O41); a volunteer register (O5); a physical address (O20); notifications and messaging; offline use; printing; monthly and change-of-category reports (O45); inpatient defaulters; new operational roles; plus the Stage 16 "not scheduled" list. |
