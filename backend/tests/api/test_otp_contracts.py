@@ -80,7 +80,17 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         "/api/v1/otp/exits/{exit_id}/death-report/withdraw": {"post"},
         "/api/v1/otp/guidance/follow-up": {"get"},
     }
-    for path, methods in {**stage15_routes, **stage16_routes, **stage17_routes}.items():
+    # Stage 18: read-only weight-for-height lookup and advisory warnings.
+    stage18_routes = {
+        "/api/v1/otp/weight-for-height": {"get"},
+        "/api/v1/otp/admissions/{admission_id}/warnings": {"get"},
+    }
+    for path, methods in {
+        **stage15_routes,
+        **stage16_routes,
+        **stage17_routes,
+        **stage18_routes,
+    }.items():
         assert set(schema["paths"][path]) == methods, path
         for method in methods:
             assert schema["paths"][path][method]["security"] == [{"BearerAccessToken": []}]
@@ -95,6 +105,7 @@ async def test_otp_routes_are_authenticated_scoped_and_have_no_delete(client):
         | set(stage15_routes)
         | set(stage16_routes)
         | set(stage17_routes)
+        | set(stage18_routes)
     ]
     assert not [
         path for path, item in schema["paths"].items() if "delete" in item and "/otp/" in path

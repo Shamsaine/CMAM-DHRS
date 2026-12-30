@@ -492,7 +492,7 @@ async def test_stage11_migration_repeat_seed_roundtrip_preserves_prior_records(w
     async with w.env.database.session_factory() as db, db.begin():
         assert (
             await db.scalar(text("SELECT version_num FROM alembic_version"))
-            == "b6d2e8f4a913"  # current head after re-upgrade
+            == "c7f3a2d91e58"  # current head after re-upgrade
         )
         assert await db.scalar(select(func.count()).select_from(SfpExitRecord)) == 0
     async with w.env.database.engine.begin() as connection:

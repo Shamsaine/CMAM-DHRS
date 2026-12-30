@@ -93,7 +93,7 @@ async def test_stage16_is_head_and_seeds_are_exact_idempotent_and_admin_only(wor
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.scalar(select(func.count()).select_from(Permission)) == 61
         assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 127
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 128
     await execute(
         w,
         "UPDATE reference_values SET label = 'Not eating' WHERE id = CAST(:id AS UUID)",
@@ -185,7 +185,7 @@ async def test_stage16_roundtrip_without_stage16_data(world):
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.scalar(select(func.count()).select_from(Permission)) == 61
         assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 127
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 128
         # The upgrade changes no existing data and writes no audit events.
         assert await db.scalar(text("SELECT count(*) FROM otp_admissions")) == 1
         assert not await db.scalar(

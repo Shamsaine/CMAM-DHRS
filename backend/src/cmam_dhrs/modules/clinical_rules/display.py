@@ -4,6 +4,9 @@
 that a workflow can show staff the provisional guideline values next to a form. It never receives
 or reads patient data and never compares anything. Its single permitted consumer is
 ``cmam_dhrs.modules.otp.guidance`` (enforced by tests/unit/test_clinical_rules_isolation.py).
+
+``rule_set_in_force`` is the one definition of "the set in force"; the evaluation read
+(``evaluation.py``, Stage 18) shares it so that hints and warnings always use the same set.
 """
 
 from dataclasses import dataclass
@@ -43,14 +46,14 @@ class DisplayRuleSet:
     values: tuple[DisplayRuleValue, ...]
 
 
-async def get_values_for_display(db, component_code, rule_keys, *, on_date: date):
-    """Values of ``rule_keys`` for ``component_code`` (or all components) from the set in force.
+async def rule_set_in_force(db, *, on_date: date):
+    """The rule set in force on ``on_date``, or None.
 
     In force means status provisional or approved and ``on_date`` within the effective dates.
     When several families are in force, approved sets win over provisional ones, then the most
     recent ``effective_from``. Caller owns the transaction.
     """
-    rule_set = await db.scalar(
+    return await db.scalar(
         select(ClinicalRuleSet)
         .where(
             ClinicalRuleSet.status.in_(IN_FORCE_STATUSES),
@@ -64,20 +67,33 @@ async def get_values_for_display(db, component_code, rule_keys, *, on_date: date
         )
         .limit(1)
     )
+
+
+async def values_of(db, rule_set, component_code, rule_keys):
+    """Rows of ``rule_keys`` in ``rule_set`` for ``component_code`` or all components."""
+    return list(
+        await db.scalars(
+            select(ClinicalRuleValue)
+            .where(
+                ClinicalRuleValue.rule_set_id == rule_set.id,
+                ClinicalRuleValue.rule_key.in_(list(rule_keys)),
+                or_(
+                    ClinicalRuleValue.component_code.is_(None),
+                    ClinicalRuleValue.component_code == component_code,
+                ),
+            )
+            .order_by(ClinicalRuleValue.rule_key)
+        )
+    )
+
+
+async def get_values_for_display(db, component_code, rule_keys, *, on_date: date):
+    """Values of ``rule_keys`` for ``component_code`` (or all components) from the set in force
+    (see ``rule_set_in_force``). Caller owns the transaction."""
+    rule_set = await rule_set_in_force(db, on_date=on_date)
     if rule_set is None:
         return DisplayRuleSet(rule_set_code=None, rule_set_status=None, values=())
-    rows = await db.scalars(
-        select(ClinicalRuleValue)
-        .where(
-            ClinicalRuleValue.rule_set_id == rule_set.id,
-            ClinicalRuleValue.rule_key.in_(list(rule_keys)),
-            or_(
-                ClinicalRuleValue.component_code.is_(None),
-                ClinicalRuleValue.component_code == component_code,
-            ),
-        )
-        .order_by(ClinicalRuleValue.rule_key)
-    )
+    rows = await values_of(db, rule_set, component_code, rule_keys)
     order = {key: position for position, key in enumerate(rule_keys)}
     values = sorted(
         (

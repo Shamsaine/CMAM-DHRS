@@ -71,10 +71,10 @@ async def totals(world):
         )
 
 
-async def test_stage17_is_head_and_seeds_are_exact_idempotent_and_admin_only(world):
+async def test_stage17_seeds_are_exact_idempotent_and_admin_only(world):
     w = world
     migration = load_migration(STAGE17)
-    assert HEAD == STAGE17 == await version(w)
+    assert HEAD == await version(w) != STAGE17
     assert (migration.revision, migration.down_revision) == (STAGE17, PARENT)
     assert migration.PERMISSIONS == {code: REGISTERED[code] for code in PERMISSIONS}
     async with w.env.database.session_factory() as db, db.begin():
@@ -116,7 +116,7 @@ async def test_stage17_is_head_and_seeds_are_exact_idempotent_and_admin_only(wor
         for _ in range(2):
             await connection.run_sync(migration.seed_reference_sets)
             await connection.run_sync(migration.seed_permissions)
-    assert await totals(w) == (61, 31, 127)
+    assert await totals(w) == (61, 31, 128)
     await execute(
         w,
         "UPDATE reference_values SET label = 'Away' WHERE id = CAST(:id AS UUID)",
@@ -144,7 +144,7 @@ async def test_stage17_downgrade_refuses_each_kind_of_stage17_data_naming_kinds_
             await w.env.migrate(PARENT, downgrade=True)
         for value in ("alive", "Absenteeism", admission["id"], "2025-0"):
             assert value not in str(failure.value)
-        assert await version(w) == STAGE17
+        assert await version(w) == HEAD
 
     # Raw rows (no audit) isolate each reason; the audit check runs last.
     await execute(
@@ -248,8 +248,8 @@ async def test_stage17_roundtrip_without_stage17_data(world):
         assert await db.scalar(text("SELECT count(*) FROM otp_follow_up_visits")) == 1
     assert await totals(w) == (58, 29, 110)
     await w.env.migrate()
-    assert await version(w) == STAGE17
-    assert await totals(w) == (61, 31, 127)
+    assert await version(w) == HEAD
+    assert await totals(w) == (61, 31, 128)
     async with w.env.database.session_factory() as db, db.begin():
         # The upgrade changes no existing data and writes no audit events.
         assert (

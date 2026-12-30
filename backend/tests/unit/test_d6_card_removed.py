@@ -69,4 +69,5 @@ def test_migration_inventory_is_complete():
         "9d41f6b2c7e3",
         "e3a8c51f7d29",
         "b6d2e8f4a913",
+        "c7f3a2d91e58",
     }

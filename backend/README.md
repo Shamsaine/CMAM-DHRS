@@ -2459,5 +2459,108 @@ recorded visit (which the Stage 16 rule would have refused), or Stage 17 audit e
 
 | Stage | Workflow |
 | --- | --- |
-| 18 | Advisory warnings and clinical rule application: classification, admission and discharge criteria, choosing or checking the exit category, relapse and returned-defaulter windows, non-recovered detection, the Annex 6 weight footnotes and Table 4.13/4.14 weight rows, RUTF ration calculation, dose checks. Import of the WHO 2006 weight-for-height tables (Annex 14) and z-score calculation. It can rely on the Stage 17 attendance facts, home visits, confirmation dates and death reports, and must keep the Stage 17 rule that nothing is recorded or marked automatically. |
+| 18 | Done in Stage 18 as advisory warnings (see below). Still not done: choosing or checking the exit category, relapse and returned-defaulter windows, dose checks and numeric z-score calculation. |
 | Not scheduled | A session calendar, expected visit dates and 2-weekly schedules (O40, O41); a volunteer register (O5); a physical address (O20); notifications and messaging; offline use; printing; monthly and change-of-category reports (O45); inpatient defaulters; new operational roles; plus the Stage 16 "not scheduled" list. |
+
+## Stage 18 - Advisory warnings and weight-for-height
+
+Read-only warnings that compare the recorded OTP data with the provisional Nigerian guideline
+values (rule set `ng_fmoh_cmam_2010`), and a weight-for-height lookup from the printed 2010
+Annex 14 tables. **Staff decide.** A warning never records, changes or blocks anything. It never
+ticks a card field or fills `wfh_value`, `weight_loss` or `no_weight_change`, and never requests
+a home visit, transfer or exit. It never names or suggests an exit category, never marks a child
+absentee, defaulter, missing, recovered or non-recovered, and never compares absences with any
+limit. Warnings are computed on every read and are not stored, acknowledged or audited (P31).
+Defaults for the open questions are P31-P46 in the
+[decision register](../docs/decisions/clinical-decision-register.md). Source mapping:
+[NG-Warnings-WFH-mapping.md](../docs/source_forms/NG-Warnings-WFH-mapping.md). Rule access:
+[clinical-rules.md](../docs/clinical-rules.md).
+
+### Endpoints added
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | `/api/v1/otp/weight-for-height?sex=&height_length_cm=&weight_kg=` | `otp.admissions.read`, globally or at any location (global data, like guidance) |
+| GET | `/api/v1/otp/admissions/{admission_id}/warnings` | `otp.visits.read`, with the admission's existing scope and visibility |
+
+Both return 401 without a session and 403 when the permission is held nowhere; the warnings
+route returns 404 for an admission outside scope or unknown. The lookup takes no patient id and
+rejects unknown parameters (422). Neither route writes anything or an audit event. There are now
+107 OpenAPI paths and still no DELETE.
+
+**Weight-for-height lookup.** Height is rounded to 0.1 cm (half up), then to the nearest 0.5 cm
+as 2016 p.11 prints; up to 84.5 cm uses the length part, from 85 cm the height part. It returns
+the band (`below_minus_3`, `minus_3_to_minus_2`, `at_minus_2`, `above_minus_2`), the rounded
+height, the position assumed, the three printed weights, the table rule key, the rule set code
+and status, and the source reference. Outside 55–115 cm, with sex missing, or with no table in
+force, there is no band and `reason` says why (`outside_table`, `sex_missing`,
+`no_rule_value`). It never extrapolates or assumes sex and computes no z-score (P32–P34). The
+same pure function (`modules/otp/wfh.py`) serves the warnings.
+
+**Warnings response** (`OtpWarnings`): `otp_admission_id`, `enrollment_status`,
+`evaluated_on`, `rule_set_code`, `rule_set_status`, a fixed `note` (provisional checks; staff
+decide; no warning does not mean the child is well; some signs are not checked), `facts` (weeks
+since admission, the weight series with changes, the latest gain in g/kg/week, the latest WFH
+band with its height date, the Table 4.9 ration for the latest weight), `warnings` (each with
+`code`, `action`, `message`, `values`, `rule_keys`, `source_reference`, `flags`),
+`cannot_be_checked` (code and reason: `missing_data`, `not_visible` or `no_rule_value`),
+`checked_without_warning` (codes) and `not_covered` (the fixed list of printed criteria the card
+cannot record). Items are ordered by action (`refer_sc`, `home_visit`, `investigate`,
+`admission_check`, `discharge_check`, `record_check`, `information`), then by code. For an ended
+enrollment the lists are empty, `facts` is null and the note says ended care is not evaluated.
+
+Checks (every code, its source row and its limits are in the mapping document):
+
+- **Progress:** `WEIGHT_LOSS_HOME_VISIT`, `WEIGHT_LOSS_REFER`, `STATIC_WEIGHT_HOME_VISIT`,
+  `STATIC_WEIGHT_REFER`, `BELOW_ADMISSION_WEIGHT`, `WEEK3_BELOW_ADMISSION_WEIGHT`,
+  `OEDEMA_ONSET`, `OEDEMA_WEEK3`, `LOW_WEIGHT_GAIN`, `FROM_SC_FIRST_WEEK`, `REFUSED_SC`,
+  `FOUR_WEEKS`, `TWELVE_WEEKS`.
+- **Latest visit:** `TEMPERATURE`, `RESPIRATORY_RATE`, `PALLOR_WITH_FAST_BREATHING`,
+  `APPETITE_TEST`, `DEHYDRATED`.
+- **Admission:** `ADMISSION_CRITERIA_NOT_MET`, `OEDEMA_GRADE_3`, `MARASMIC_KWASHIORKOR`,
+  `AGE_BELOW_6_MONTHS`, `WEIGHT_BELOW_MINIMUM`, `ADMISSION_COMPLICATION`,
+  `VITAMIN_A_WITH_OEDEMA`.
+- **Discharge:** one `DISCHARGE_CRITERIA` item listing each Table 4.16 criterion as `met`,
+  `not_met`, `cannot_be_checked` or `staff_judge`.
+- **Record checks:** `WEIGHT_TICK_DIFFERS`, `WFH_DIFFERS`, `CRITERION_TICK_DIFFERS`,
+  `RESPIRATION_BAND_DIFFERS`. The recorded value always stays as written (P46).
+
+**Visibility (P45).** A caller who may read the admission's visits sees the warnings. Checks that
+need the admission assessment (`otp.assessments.read`), treatment records
+(`otp.treatments.read`) or transfers (`transfers.read`) at the admission's site are listed as
+`not_visible` by check code only. HIV fields and HIV treatment records are never read or used,
+also for a caller who may read HIV status, and are not listed as missing.
+
+**No thresholds in code.** Every limit comes from a rule value read through
+`clinical_rules.evaluation.get_values_for_evaluation` (the second permitted rule reader; its
+only consumer is `modules/otp/warning_service.py`). A missing set, key or value of the wrong type
+makes the check `cannot_be_checked` / `no_rule_value`; there is no fallback. The pure modules
+`warning_checks.py` and `wfh.py` contain only named unit and rounding constants
+(`tests/unit/test_stage18_static.py`). The attendance, follow-up, home-visit, exit and transfer
+modules do not import the warning modules. The warnings route runs a fixed number of SQL
+statements (14, the same for 1 and for 16 visits).
+
+### "No oedema", permissions and migration
+
+`ng_otp_oedema_grade` gains `no_oedema` "No oedema" (2010 Fig 3.2 wording, P38). It is valid at
+admission, at follow-up visits and on transfers. It is not printed on the card. Blank still means
+not recorded, and existing rows are unchanged. An admission with the oedema criterion ticked and
+"No oedema" is accepted; the warnings show it as a record check.
+
+No new permission, role grant, table, column or audit event. There are now 61 permissions, 31
+reference sets, 128 reference values and 67 rule values.
+
+Migration `c7f3a2d91e58` (parent `b6d2e8f4a913`) seeds 14 provisional rule values into
+`ng_fmoh_cmam_2010` and the reference value `no_oedema`, with deterministic ids. Both seeds are
+idempotent and conflict-checked, and the values pass `validate_rule_value`. The upgrade refuses,
+naming the reason, when the rule set is missing or no longer provisional, or when a key already
+exists with other content. It changes no data and writes no audit event. Its downgrade refuses,
+naming the kind of data only, while any record uses "No oedema", while the rule set is no longer
+provisional, or once a Stage 18 value has been edited or approved.
+
+### Deferred workflow inventory (updated for Stage 19)
+
+| Stage | Workflow |
+| --- | --- |
+| Not decided | Numeric z-score calculation and the 2016 unisex table (O47); storing or acknowledging warnings (O55); warnings in lists, counts or reports; notifications; dose checks (O11); deworming, measles and malaria reminders; RUTF stock; 2-weekly visit schedules; the 2016 inpatient and 6.2 criteria (O52); simplified approaches (O21); choosing or checking the exit category (P1). |
+| Not scheduled | Offline use; new operational roles; the frontend; plus the Stage 17 "not scheduled" list. SFP stays parked. |

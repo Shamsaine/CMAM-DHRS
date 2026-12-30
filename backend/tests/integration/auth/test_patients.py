@@ -102,7 +102,7 @@ async def test_patient_seed_and_system_reference_protection(world):
         )
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == 61
         assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 127
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 128
 
 
 async def test_patient_registration_unicode_provenance_caregiver_and_safe_audit(world):
@@ -799,7 +799,7 @@ async def test_stage6_migration_roundtrip_preserves_prior_data_and_audits(world)
         assert await db.scalar(select(func.count()).select_from(Permission)) == 61
         assert await db.scalar(select(func.count()).select_from(RolePermission)) == 61
         assert await db.scalar(select(func.count()).select_from(Patient)) == 0
-        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 127
+        assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 128
         assert {row.id for row in await db.scalars(select(AuditEvent))} == audit_ids
     async with w.env.database.engine.begin() as connection:
 

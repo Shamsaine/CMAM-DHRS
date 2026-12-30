@@ -501,4 +501,4 @@ async def test_stage8_migration_roundtrip_seeds_and_preserves_sfp_audit(world):
             )
             == 4
         )
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "b6d2e8f4a913"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "c7f3a2d91e58"

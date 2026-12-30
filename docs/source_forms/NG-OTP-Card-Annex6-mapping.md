@@ -41,12 +41,12 @@ marked provisional. Labels keep the card's wording.
 | Weight (kg) | Admission anthropometry | `weight_kg` | Same | EXISTING | |
 | Height (cm) | Admission anthropometry | `height_length_cm` | Same | EXISTING | |
 | MUAC (cm) | Admission anthropometry | `muac_cm` NUMERIC | **`muac_mm` INTEGER** (canonical, MO decision 2026-12-14) | REMAP | Breaking API change; card cm × 10 |
-| Admission Criteria: Oedema | Admission criteria | `admission_criterion_oedema` | Same | EXISTING | Grade recorded in `bilateral_pitting_oedema_code`, Nigerian set `ng_otp_oedema_grade` (+, ++, +++; Box 3.1, p.31) |
+| Admission Criteria: Oedema | Admission criteria | `admission_criterion_oedema` | Same | EXISTING | Grade recorded in `bilateral_pitting_oedema_code`, Nigerian set `ng_otp_oedema_grade` (+, ++, +++; Box 3.1, p.31; Stage 18 adds `no_oedema` "No oedema", not printed on the card, P38). Ticked with "No oedema" is accepted; the warnings show it as a record check (`CRITERION_TICK_DIFFERS`) |
 | Admission Criteria: MUAC < 11.5 cm | Admission criteria | `admission_criterion_muac` | Same flag; Nigerian label documented | EXISTING | Not validated against the measurement (Stage 14 restriction) |
-| Admission Criteria: WFH < -3 ZS | Admission criteria | `admission_criterion_wfh` | Same flag | EXISTING | Not validated |
+| Admission Criteria: WFH < -3 ZS | Admission criteria | `admission_criterion_wfh` | Same flag | EXISTING | Not validated or filled. Stage 18: compared with the Annex 14 band on read (`CRITERION_TICK_DIFFERS`, advisory) |
 | Readmission / Relapse / Defaulter (tick boxes) | Admission criteria row | `readmission_relapse` (Ethiopian Y/N, removed with D6) | **NEW** `card_readmission`, `card_relapse`, `card_defaulter` (nullable booleans, as ticked) | NEW + POLICY | Meaning of "Readmission" is not defined by the guideline. Not derived from or into the entry category. Record-only in Stage 15 (P5); the readmission link is `previous_otp_admission_id` (see "Exit and readmission") |
 | (Table 4.2 entry type: New / Old with sub-type) | Not on the card; Table 4.2 (p.36) | none | **NEW** `entry_category_code` (`ng_otp_entry_category`: `new_case`, `old_case`) and `entry_subtype_code` (`ng_otp_entry_subtype`: `new_admission`, `relapse` → new; `from_stabilisation_care`, `transfer_from_other_otp`, `returned_defaulter` → old) | NEW | Table 4.2 makes the sub-type → category rule explicit, so a mismatched pair is rejected (400 `OTP_ENTRY_CATEGORY_MISMATCH`). Neither is derived from the other or from the card ticks |
-| WFH (ZS) | Admission criteria | `wfh_as_recorded` text | **NEW** `wfh_value` NUMERIC(7,3) + `wfh_reference_standard` (`who_z_score` / `nchs_percent_median`, SFP pattern); `wfh_as_recorded` removed with D6 (Stage 15) | NEW | No z-score calculation (Stage 18) |
+| WFH (ZS) | Admission criteria | `wfh_as_recorded` text | **NEW** `wfh_value` NUMERIC(7,3) + `wfh_reference_standard` (`who_z_score` / `nchs_percent_median`, SFP pattern); `wfh_as_recorded` removed with D6 (Stage 15) | NEW | No z-score calculation (P32). Stage 18: the band from the Annex 14 table is shown on read; a recorded WHO z-score in another band gives `WFH_DIFFERS` (advisory). Never filled |
 | History: Diarrhoea Yes/No | History | none | `otp_admission_assessments.diarrhoea` bool | NEW | |
 | Stools/Day 1-3, 4-5, >5 | History | none | `stools_per_day_code` (`ng_otp_stools_per_day`: `one_to_three`, `four_to_five`, `more_than_five`) | NEW | |
 | Vomiting Yes/No | History | none | `vomiting` bool | NEW | |
@@ -56,7 +56,7 @@ marked provisional. Labels keep the card's wording.
 | Appetite Good / Poor / None | History | none | `appetite_code` (`ng_otp_appetite`: `good`, `poor`, `none`) | NEW | |
 | Breastfeeding Yes/No | History | none | `breastfeeding` bool | NEW | |
 | Reported Problems | History | none | `reported_problems` text ≤ 1000 | NEW | |
-| Respiration Rate (# min) with bands 6-12m <50 / >50, 12-59m <40 / >40 | Physical examination | none | `respiration_rate_per_min` integer (count) **and** `respiration_rate_band_code` (`ng_otp_respiration_rate_band`: `age_6_12m_below_50`, `age_6_12m_above_50`, `age_12_59m_below_40`, `age_12_59m_above_40`) | NEW + POLICY | The card prints both a count field and band boxes. A count of exactly 50 or 40 falls in neither printed band. No band is derived from the count |
+| Respiration Rate (# min) with bands 6-12m <50 / >50, 12-59m <40 / >40 | Physical examination | none | `respiration_rate_per_min` integer (count) **and** `respiration_rate_band_code` (`ng_otp_respiration_rate_band`: `age_6_12m_below_50`, `age_6_12m_above_50`, `age_12_59m_below_40`, `age_12_59m_above_40`) | NEW + POLICY | The card prints both a count field and band boxes. A count of exactly 50 or 40 falls in neither printed band. No band is derived from the count. Stage 18: `RESPIRATION_BAND_DIFFERS` (advisory) when the ticked band disagrees with the count; 50 or 40 gives nothing (O14) |
 | Chest Indrawing Yes/No | Physical examination | none | `chest_indrawing` bool | NEW | |
 | Temperature (°C) | Physical examination | none | `temperature_c` NUMERIC(4,1) | NEW | |
 | Conjunctivae/Palmar Coloration Normal / Pale | Physical examination | none | `conjunctivae_palmar_coloration_code` (`normal`, `pale`) | NEW | |
@@ -73,7 +73,7 @@ marked provisional. Labels keep the card's wording.
 | Paracheck +ve / -ve | Physical examination | none | `paracheck_code` (`positive`, `negative`) | NEW | |
 | Admission: Antibiotic - Date - Dosage (& type) | Routine medication | none | `otp_treatment_records` row: `medication_code` `amoxicillin` or `other_antibiotic`, `timing_code` `admission`, `given_on`, `dosage_as_recorded` | NEW | Recording only; no dose check |
 | Antimalarial (ACT) - Date - Dosage | Routine medication | none | Treatment record `antimalarial_act` | NEW | |
-| On discharge: Vitamin A - Date - Dosage | Routine medication | none | Treatment record `vitamin_a`, timing `discharge` (or `admission`) | NEW | Vitamin A for oedema cases is **not** blocked (advisory, Stage 18) |
+| On discharge: Vitamin A - Date - Dosage | Routine medication | none | Treatment record `vitamin_a`, timing `discharge` (or `admission`) | NEW | Vitamin A for oedema cases is **not** blocked. Stage 18: `VITAMIN_A_WITH_OEDEMA` (information) quotes Annex 7 and the p.39 exceptions |
 | 2nd visit: Albendazole/mebendazole - Date - Dosage | Routine medication | none | Treatment record `albendazole` or `mebendazole`, timing `second_visit`, optional visit link | NEW | Not scheduled |
 | Immunization: Measles Yes/No | Immunisation | none | `otp_admission_assessments.measles_given` bool; a dated vaccination may also be a `measles_vaccination` treatment record | NEW | |
 | Fully Immunised Yes/No | Immunisation | none | `fully_immunised` bool | NEW | |
@@ -93,13 +93,13 @@ version.
 | Name / REG. No. | Admission | Linked | IDENTITY | |
 | Visits (1) ADM, 2 ... 12 | `week_number` (Ethiopian "Week") | **NEW** `visit_number` integer ≥ 1, optional, unbounded, not unique; `week_number` removed with D6 | NEW + POLICY | The Nigerian card numbers visits, not weeks. ADM = visit 1. Twelve printed columns are a paper layout, not a limit |
 | Date | `visit_date` | Same, required | EXISTING | |
-| Weight (kg) | `weight_kg` | Same | EXISTING | The card's "*" footnote (below admission weight: home visit or refer) is advisory, Stage 18; Stage 17 does not evaluate it |
-| Weight loss (Y/N) | none | `weight_loss` bool, as written | DERIVED-LATER | Not computed |
-| No change in weight (Y/N) | none | `no_weight_change` bool, as written | DERIVED-LATER | The "**" footnote (no change by the 4th visit) is advisory, Stage 18; Stage 17 does not evaluate it |
+| Weight (kg) | `weight_kg` | Same | EXISTING | The card's "*" footnote ("if below admission weight arrange home visit or refer to inpatient care"), printed at visits 3 and 5: Stage 18 `BELOW_ADMISSION_WEIGHT` (home_visit, advisory) from visit 3 onward (O57) |
+| Weight loss (Y/N) | none | `weight_loss` bool, as written | DERIVED-LATER | Not computed or filled (O4). Stage 18: `WEIGHT_TICK_DIFFERS` (record check) when the tick disagrees with the weights (P46) |
+| No change in weight (Y/N) | none | `no_weight_change` bool, as written | DERIVED-LATER | Not filled. The "**" footnote ("if the weight does not change by the 4 th visit, arrange home visit or refer to inpatient care"), printed at visit 4: Stage 18 `STATIC_WEIGHT_REFER` (`otp.refer_sc.static_weight_visits` = 4, ADM = visit 1). `WEIGHT_TICK_DIFFERS` compares the tick with the weights |
 | Height (cm) | `height_length_cm` | Same | EXISTING | Table 4.12: monthly |
-| WFH ZS | `wfh_as_recorded` | **NEW** `wfh_value` + `wfh_reference_standard` (SFP pattern); `wfh_as_recorded` removed with D6 | NEW | No calculation |
+| WFH ZS | `wfh_as_recorded` | **NEW** `wfh_value` + `wfh_reference_standard` (SFP pattern); `wfh_as_recorded` removed with D6 | NEW | No calculation; never filled. Stage 18: `WFH_DIFFERS` (record check) against the Annex 14 band, using the visit's height or the latest earlier height (the card shades Height at visits 2–5, 8–10 and 12) |
 | MUAC (cm) | `muac_cm` | **`muac_mm`** integer | REMAP | Breaking |
-| Oedema (+ ++ +++) | `bilateral_pitting_oedema_id` | Same column; set `ng_otp_oedema_grade` on Nigerian records | REMAP | Blank = not recorded; no "no oedema" value is printed (POLICY) |
+| Oedema (+ ++ +++) | `bilateral_pitting_oedema_id` | Same column; set `ng_otp_oedema_grade` on Nigerian records | REMAP | Blank = not recorded. Stage 18 adds `no_oedema` "No oedema" (2010 Fig 3.2 wording) to the set; it is **not printed on the card** (P38, O16). Existing rows are unchanged |
 | Diarrhoea / Vomiting / Fever / Cough (# days) | `*_days` | Same | EXISTING | |
 | RUTF Test Good / Poor / Refused | `rutf_test_id` (Passed/Failed) | Same column; set `ng_otp_rutf_test`: `good`, `poor`, `refused` | REMAP | Passed/Failed removed with D6 |
 | Temperature (°C) | `temperature_c` | Same | EXISTING | |

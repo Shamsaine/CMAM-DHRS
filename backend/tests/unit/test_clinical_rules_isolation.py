@@ -21,6 +21,15 @@ ALLOWED_IMPORTERS = {"api/v1/router.py", "db/metadata.py"}
 DISPLAY_CONSUMER = "modules/otp/guidance.py"
 DISPLAY_MODULE = "cmam_dhrs.modules.clinical_rules.display"
 DISPLAY_FUNCTION = "get_values_for_display"
+# Stage 18: exactly one more module may read rule values, through its own narrow function, to
+# compare a child's recorded data with them (advisory warnings, decision register P31-P46).
+EVALUATION_CONSUMER = "modules/otp/warning_service.py"
+EVALUATION_MODULE = "cmam_dhrs.modules.clinical_rules.evaluation"
+EVALUATION_FUNCTION = "get_values_for_evaluation"
+CONSUMERS = {
+    DISPLAY_CONSUMER: (DISPLAY_MODULE, (DISPLAY_FUNCTION,)),
+    EVALUATION_CONSUMER: (EVALUATION_MODULE, (EVALUATION_FUNCTION,)),
+}
 RULE_TABLE_NAMES = ("clinical_rule_values", "clinical_rule_sets", "ClinicalRuleValue")
 
 
@@ -123,24 +132,29 @@ def _clinical_rules_imports(source):
 
 def test_no_module_outside_clinical_rules_imports_or_reads_rule_values():
     offenders = []
-    display_consumers = set()
+    consumers = {}
+    reader_modules = {module for module, _ in CONSUMERS.values()}
     for path in SRC.rglob("*.py"):
         relative = path.relative_to(SRC).as_posix()
         if relative.startswith("modules/clinical_rules/"):
             continue
         source = path.read_text(encoding="utf-8")
         for module, names in _clinical_rules_imports(source):
-            if module == DISPLAY_MODULE:
-                display_consumers.add(relative)
-            if relative == DISPLAY_CONSUMER:
-                if (module, names) != (DISPLAY_MODULE, (DISPLAY_FUNCTION,)):
+            if module in reader_modules:
+                consumers.setdefault(module, set()).add(relative)
+            if relative in CONSUMERS:
+                if (module, names) != CONSUMERS[relative]:
                     offenders.append(relative)
-            elif relative not in ALLOWED_IMPORTERS or module == DISPLAY_MODULE:
+            elif relative not in ALLOWED_IMPORTERS or module in reader_modules:
                 offenders.append(relative)
         if any(name in source for name in RULE_TABLE_NAMES):
             offenders.append(relative)
     assert offenders == []
-    assert display_consumers == {DISPLAY_CONSUMER}
+    # Exactly two consumers, each with its own function.
+    assert consumers == {
+        DISPLAY_MODULE: {DISPLAY_CONSUMER},
+        EVALUATION_MODULE: {EVALUATION_CONSUMER},
+    }
 
 
 @pytest.mark.parametrize(
@@ -155,10 +169,32 @@ def test_no_module_outside_clinical_rules_imports_or_reads_rule_values():
 )
 def test_display_consumer_rule_is_exact(relative, source, allowed):
     imports = _clinical_rules_imports(source)
-    ok = all(
-        relative == DISPLAY_CONSUMER and (module, names) == (DISPLAY_MODULE, (DISPLAY_FUNCTION,))
-        for module, names in imports
-    )
+    ok = all(CONSUMERS.get(relative) == (module, names) for module, names in imports)
+    assert ok is allowed
+
+
+@pytest.mark.parametrize(
+    ("relative", "source", "allowed"),
+    [
+        (EVALUATION_CONSUMER, f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n", True),
+        (EVALUATION_CONSUMER, f"from {DISPLAY_MODULE} import {DISPLAY_FUNCTION}\n", False),
+        (DISPLAY_CONSUMER, f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n", False),
+        (EVALUATION_CONSUMER, f"from {EVALUATION_MODULE} import EvaluationRuleSet\n", False),
+        (
+            "modules/otp/warning_checks.py",
+            f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n",
+            False,
+        ),
+        (
+            "modules/otp/visits.py",
+            f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n",
+            False,
+        ),
+    ],
+)
+def test_evaluation_consumer_rule_is_exact(relative, source, allowed):
+    imports = _clinical_rules_imports(source)
+    ok = all(CONSUMERS.get(relative) == (module, names) for module, names in imports)
     assert ok is allowed
 
 

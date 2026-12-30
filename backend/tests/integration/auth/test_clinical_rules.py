@@ -149,7 +149,8 @@ async def test_seed_is_provisional_complete_and_filterable(world):
     assert summary["source_document"].startswith("Federal Ministry of Health Nigeria")
     detail = await seed_set(w)
     values = {v["rule_key"]: v for v in detail["values"]}
-    assert len(values) == len(detail["values"]) == len(migration.RULE_VALUES)
+    # Stage 18 adds 14 values to the same set (53 + 14 = 67).
+    assert len(values) == len(detail["values"]) == len(migration.RULE_VALUES) + 14 == 67
     assert {v["status"] for v in values.values()} == {"provisional"}
     for key, component in BRIEF_KEYS.items():
         assert values[key]["component_code"] == component, key

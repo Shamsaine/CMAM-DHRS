@@ -3,10 +3,12 @@
 Stage 14 adds versioned, governed **clinical rule sets**: thresholds, ranges, tables and text taken
 from a source guideline, each with its citation. They are **reference data only**. No admission,
 visit, treatment, exit or report evaluates them, and no service outside
-`backend/src/cmam_dhrs/modules/clinical_rules/` may import them, with one narrow, display-only
-exception added in Stage 15 (below). A unit test (`tests/unit/test_clinical_rules_isolation.py`)
-fails if anything else imports the module or names its tables. Applying rules is a later stage
-(Stage 18; Stage 17 only shows the follow-up values as guidance).
+`backend/src/cmam_dhrs/modules/clinical_rules/` may import them, with two narrow exceptions: a
+display-only read added in Stage 15 and an evaluation read for the advisory warnings added in
+Stage 18 (both below). A unit test (`tests/unit/test_clinical_rules_isolation.py`) fails if
+anything else imports the module or names its tables. Stage 18 is the first stage that compares
+recorded data with rule values, and only to show advisory warnings: nothing is recorded,
+changed, blocked or requested because of a rule value.
 
 ## Display-only read (Stage 15)
 
@@ -52,6 +54,43 @@ threshold in a filter is chosen by the caller, and nothing is compared with 2, 3
 with the 2-month window (decision register P21). `modules/otp/attendance.py`,
 `modules/otp/home_visits.py` and `modules/otp/defaulters.py` do not import `clinical_rules`; a
 test checks that they contain none of those numbers.
+
+## Evaluation read for advisory warnings (Stage 18)
+
+`clinical_rules.evaluation.get_values_for_evaluation(db, component_code, rule_keys, *, on_date)`
+returns an `EvaluationRuleSet` (`rule_set_code`, `rule_set_status` and a read-only mapping from
+rule key to `EvaluationRuleValue`: `rule_key`, `value_type`, `value`, `unit`, `status`,
+`source_reference`). It uses the **same set selection** as the display read: both call
+`display.rule_set_in_force` and `display.values_of`, so guidance and warnings can never read
+different sets.
+
+Its **single permitted consumer** is `cmam_dhrs.modules.otp.warning_service`, which serves
+`GET /api/v1/otp/admissions/{admission_id}/warnings` (permission `otp.visits.read`) and
+`GET /api/v1/otp/weight-for-height` (permission `otp.admissions.read`, globally or at any
+location). The isolation test allows exactly two consumers, each importing exactly its own
+function (`otp/guidance.py` → `get_values_for_display`, `otp/warning_service.py` →
+`get_values_for_evaluation`).
+
+The checks themselves are pure functions in `modules/otp/warning_checks.py` and
+`modules/otp/wfh.py`. They take the recorded series and the rule values and return items; they
+contain **no threshold**. The only literals are named constants for unit conversion and rounding
+(`GRAMS_PER_KG`, `DAYS_PER_WEEK`, `MONTHS_PER_YEAR`, the 0.1 and 0.5 rounding steps of 2016
+p.11 and the 0.05 allowance of `WFH_DIFFERS`); `tests/unit/test_stage18_static.py` fails on any
+other number. Limits of the evaluation:
+
+- **No set in force, a missing key or a value of the wrong type:** the check is listed under
+  `cannot_be_checked` with reason `no_rule_value`. There is never a fallback constant.
+- **Changing the guideline without code:** a new rule set of the same family (for example an
+  approved national update), or an edited provisional value, changes the results on the next read:
+  the set in force for the evaluation date is chosen as above. No code or migration is needed
+  unless a new kind of check is wanted.
+- **Reused Stage 14 values:** MUAC, oedema and WFH admission and classification values, triage,
+  discharge (`otp.discharge.*`), the RUTF ration table, the expected weight gain range, the 4-week
+  (`otp.refer_sc.no_progress_weeks`) and 12-week (`otp.non_recovered.weeks`) values. None were
+  duplicated or edited.
+- **Not evaluated:** absences (P44), amoxicillin and other doses (O11), the MAM MUAC range (O1),
+  2016 inpatient criteria, simplified approaches (O21) and the free-text Table 4.13 / 4.14 rows
+  that the card cannot record (listed in each response under `not_covered`).
 
 Guidance is global data: holding the topic permission globally **or at any location** is enough.
 This differs from the Stage 14 `clinical_rules.*` endpoints, which check the permission without
@@ -151,7 +190,8 @@ in the same transaction as the change, so a failed audit write rolls the change 
 ## Seed: `ng_fmoh_cmam_2010` (PROVISIONAL)
 
 Family `ng_fmoh_cmam`, effective from 2010-08-01 (decision register O23), `source_path`
-`docs/source_forms/NG-FMoH-CMAM-National-Operational-Guidelines-2010.pdf`. 53 values, every
+`docs/source_forms/NG-FMoH-CMAM-National-Operational-Guidelines-2010.pdf`. 67 values since Stage
+18 (53 from Stage 14, listed first; 14 from Stage 18, listed after them), every
 one PROVISIONAL and checked against the PDF text. Each `source_reference` gives the table or
 section, the printed page and the PDF page. The 38 keys listed in the Stage 14 brief are all
 present; the other 15 are single-value parts of a table, or details from the same pages.
@@ -224,6 +264,38 @@ Where the PDF differs from the brief, the PDF wins:
 | `reporting.target.death_rate_max` | all (null) | comparison | < 10 | percent | Table 7.3, p.69 [PDF 60] |
 | `reporting.target.defaulter_rate_max` | all (null) | comparison | < 15 | percent | Table 7.3, p.69 [PDF 60] |
 
+### Added in Stage 18 (migration `c7f3a2d91e58`)
+
+Seeded into the same PROVISIONAL set, with the same deterministic identifiers, conflict checks
+and `validate_rule_value`. The upgrade refuses to run if the set is missing or no longer
+provisional, or if a key already exists with other content; the downgrade refuses while a record
+uses "No oedema", while the set is no longer provisional, or once a Stage 18 value was edited or
+approved. Source mapping:
+[`source_forms/NG-Warnings-WFH-mapping.md`](source_forms/NG-Warnings-WFH-mapping.md).
+
+| Rule key | Component | Type | Value | Unit | Source (2010 guideline) |
+|---|---|---|---|---|---|
+| `otp.home_visit.weight_loss_visits` | outpatient_care | integer | 2 | visits | Table 4.13, p.45 [PDF 36] |
+| `otp.home_visit.static_weight_visits` | outpatient_care | integer | 3 | visits | Table 4.13, p.45 [PDF 36] |
+| `otp.home_visit.after_sc_weeks` | outpatient_care | duration | 1 | weeks | Table 4.13, p.45 [PDF 36] |
+| `otp.card.below_admission_weight_from_visit` | outpatient_care | integer | 3 | visits | Annex 6 follow-up page, p.82 [PDF 73] ("*" printed at visits 3 and 5; O57) |
+| `otp.refer_sc.weight_loss_visits` | outpatient_care | integer | 3 | visits | Table 4.14, p.46 [PDF 37] |
+| `otp.refer_sc.static_weight_visits` | outpatient_care | integer | 4 | visits | Table 4.14, p.46 [PDF 37]; Annex 6 "**", p.82 [PDF 73] |
+| `otp.refer_sc.week_check` | outpatient_care | duration | 3 | weeks | Table 4.14, p.46 [PDF 37] |
+| `otp.refer_sc.temperature_above_c` | outpatient_care | comparison | > 39 | celsius | Table 4.14, p.46 [PDF 37] |
+| `otp.refer_sc.temperature_below_c` | outpatient_care | comparison | < 35 | celsius | Table 4.14, p.46 [PDF 37] |
+| `otp.complications.axillary_temperature_high_c` | outpatient_care | comparison | >= 38.5 | celsius | Table 3.2, p.33 [PDF 24] |
+| `otp.complications.axillary_temperature_low_c` | outpatient_care | comparison | < 35.5 | celsius | Table 3.2, p.33 [PDF 24] |
+| `otp.complications.respiratory_rate_by_age` | outpatient_care | table | age_from_months, age_below_months, above_per_minute: (2, 12, 50), (12, 60, 40), (60, null, 30) |  | Table 3.2, p.33 [PDF 24]; Table 4.14, p.46 [PDF 37] |
+| `classification.wfh_table.boys` | all (null) | table | position, cm, below_minus_3_kg, below_minus_2_kg, median_kg (121 rows, 55.0–115.0 cm) |  | Annex 14 (boys), p.95 [PDF 86] |
+| `classification.wfh_table.girls` | all (null) | table | position, cm, below_minus_3_kg, below_minus_2_kg, median_kg (121 rows, 55.0–115.0 cm) |  | Annex 14 (girls), p.96 [PDF 87] |
+
+Each WFH table has 60 length rows (55.0–84.5 cm) and 61 height rows (85.0–115.0 cm), weights as
+printed, as decimal strings. Column sums (-3, -2, median) were checked against the PDF: boys
+length 388.3 / 420.0 / 493.3, boys height 747.0 / 808.4 / 952.3, girls length 369.9 / 401.7 /
+479.5, girls height 728.5 / 793.2 / 946.7. The rectal limits of Table 3.2 (>= 39 / < 36) are not
+seeded, because the card records no measurement site (O53).
+
 ### Not seeded (stakeholder decisions)
 
 | Item | Why | Register |
@@ -232,5 +304,7 @@ Where the PDF differs from the brief, the PDF wins:
 | Inpatient (stabilisation centre) admission criteria | Out of scope for Stage 14 | O9 |
 | SFP/TSFP protocol values | The 2010 guideline does not define MAM treatment | O10 |
 | Simplified approaches (expanded MUAC, MUAC-band dosing, 2- and 4-week visits) | SOP 2022 applies to NE Nigeria only | O21 |
-| WHO 2006 weight-for-height tables (Annex 14) | Reference tables, not programme rules | none |
+| ~~WHO 2006 weight-for-height tables (Annex 14)~~ | Seeded in Stage 18 as `classification.wfh_table.boys` / `.girls` (P33) | P33 |
+| 2016 unisex weight-for-height table (Annex 2) | Documented, not used (P33) | O47 |
+| Table 3.2 rectal temperature limits | The card records no measurement site | O53 |
 | Table 3.2 cells whose alignment in the PDF text could not be read with certainty | Not guessed | none |
