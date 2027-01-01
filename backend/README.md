@@ -2564,3 +2564,13 @@ provisional, or once a Stage 18 value has been edited or approved.
 | --- | --- |
 | Not decided | Numeric z-score calculation and the 2016 unisex table (O47); storing or acknowledging warnings (O55); warnings in lists, counts or reports; notifications; dose checks (O11); deworming, measles and malaria reminders; RUTF stock; 2-weekly visit schedules; the 2016 inpatient and 6.2 criteria (O52); simplified approaches (O21); choosing or checking the exit category (P1). |
 | Not scheduled | Offline use; new operational roles; the frontend; plus the Stage 17 "not scheduled" list. SFP stays parked. |
+
+## Stage 19 - OTP web app and cache headers
+
+The OTP web app lives in `frontend/`. See [docs/frontend.md](../docs/frontend.md) for running it,
+its browser tests on the isolated `_e2e` stack, and its limits.
+
+The only backend change in Stage 19 is that `/otp`, `/transfers` and `/clinical-rule-sets`
+responses now carry `Cache-Control: no-store` and `Pragma: no-cache`, like every other
+authenticated prefix (`core/middleware.py`). `tests/api/test_cache_headers.py` checks a response
+for each prefix and checks every secured path in the OpenAPI document against the list.

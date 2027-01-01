@@ -11,6 +11,23 @@ from cmam_dhrs.core.logging import request_id_context
 
 logger = logging.getLogger("cmam_dhrs.requests")
 
+# Responses under these API prefixes may carry account or patient data: browsers and proxies must
+# not store them. Every authenticated router must be mounted under one of them (Stage 19 test).
+NO_STORE_PREFIXES = (
+    "/auth",
+    "/access",
+    "/staff",
+    "/locations",
+    "/audit",
+    "/reference-data",
+    "/patients",
+    "/cmam",
+    "/sfp",
+    "/otp",
+    "/transfers",
+    "/clinical-rule-sets",
+)
+
 
 class RequestContextMiddleware:
     def __init__(self, app: ASGIApp) -> None:
@@ -41,17 +58,7 @@ class RequestContextMiddleware:
                 prefix = scope["app"].state.settings.api_v1_prefix
                 if any(
                     scope["path"] == prefix + path or scope["path"].startswith(prefix + path + "/")
-                    for path in (
-                        "/auth",
-                        "/access",
-                        "/staff",
-                        "/locations",
-                        "/audit",
-                        "/reference-data",
-                        "/patients",
-                        "/cmam",
-                        "/sfp",
-                    )
+                    for path in NO_STORE_PREFIXES
                 ):
                     headers["Cache-Control"] = "no-store"
                     headers["Pragma"] = "no-cache"

@@ -203,3 +203,44 @@ changes, blocks or requests anything. Source mapping:
 | O57 | Annex 6 mark "*" (below admission weight) | Printed at visits 3 and 5 only (p.82 [73]); "**" at visit 4 | Applied from visit 3 onward (`otp.card.below_admission_weight_from_visit` = 3) | MO decision |
 | O58 | Weight-gain formula | Table 4.12 footnote (p.44 [35]): 35–100 g/kg/week; "5 kg × 35 = 175 g" | Gain between the last two weights, in grams per kg of the earlier weight per 7 days | MO decision |
 | O59 | Marasmic kwashiorkor oedema grade | Fig 3.2 footnote (p.32 [23]) prints "oedema of any grade (+++)" | Any grade (+, ++, +++) with severe MUAC or WFH on the same entry | MO decision |
+
+### Stage 19 defaults (open, implemented as the default until MO decides)
+
+The OTP web front end (`frontend/`). The backend stays the authority for every rule: the front
+end shows what the server returns and never decides, calculates a clinical result or repeats a
+threshold. Screen list: [`../design/screens.md`](../design/screens.md).
+
+| # | Question | Default implemented | Basis |
+|---|---|---|---|
+| P47 | One app or three (public, field, admin)? | One app in `frontend/`. The layout adapts to the screen, and permissions decide what is shown | Stage 19 brief; V1 guide named three |
+| P48 | Which administration screens? | Sites only: list, add, rename. No screens for staff, roles, reference data, audit or rule sets | Stage 19 brief |
+| P49 | How does the user say where they are working? | A "Working at" choice, kept on the device by location id only. It fills in the site on new records and filters lists. "All sites" is possible | Stage 19 brief |
+| P50 | How is MUAC typed? | In whole millimetres, with the value in cm shown beside it. "11.4" is refused with "Enter millimetres, for example 114". Never converted silently. See O64 | Card prints cm; the API stores `muac_mm` |
+| P51 | What does the form do with weight-for-height? | Shows the band from `GET /otp/weight-for-height` beside the measurements. It does not fill the z-score or tick a criterion. The z-score written on the card stays an optional field | P32, P46 |
+| P52 | Must staff acknowledge warnings? | No. They are shown on the child's OTP page and after each saved visit. They never block (P31) | P31 |
+| P53 | Is unsaved work kept after a reload or power cut? | No. Patient data is not stored on the device. The app warns before unsaved work is left. See O61 | Privacy |
+| P54 | How are HIV fields shown? | In their own section, closed by default, only when the server sends `hiv_status_visible: true`. Never in lists, summaries, titles or messages | Privacy |
+| P55 | What does the demo say about offline? | A "Features in development" page lists it. No service worker, no offline storage | Stage 19 brief |
+| P56 | Language | English. All text in one place (`frontend/src/text`), so that Hausa and other languages can be added. See O65 | Stage 19 brief |
+| P57 | Printing (slip, card) | Not in this stage. See O66 | Stage 19 brief |
+| P58 | SFP | No SFP screens. An SFP enrollment in a child's history is shown as one plain line | Stage 19 brief |
+| P59 | Automatic sign-out on a shared device | None. The session lasts up to 14 days, as on the server. "Sign out" is always easy to reach. See O60 | Stage 19 brief |
+| P60 | A second visit on the same date | Allowed by the server. The app shows the existing visit first and asks the user to confirm | Stage 19 brief |
+| P61 | How is a saved record corrected? | The form opens with the saved values. Only changed fields are sent, with the record's exact `expected_updated_at`. If someone else saved first, each field both people changed is shown with "Your value" and "Saved now", and nothing is chosen for the user | Stage 19 brief |
+| P62 | What happens on a double tap of Save? | The record is saved once. A second press while a save is being sent is ignored, on every save in the app | Stage 19 brief |
+| P63 | Do the exit and transfer forms choose anything? | No. No exit category, transfer type or reason is selected in advance. A summary of what the save will do (for example, that OTP care ends) is shown before an exit or transfer is saved. The server decides whether the category fits the record | Stage 19 brief |
+
+### Found in Stage 19 (open)
+
+| # | Question | What the sources or system say | Provisional behaviour in the system | Needed before |
+|---|---|---|---|---|
+| O60 | Automatic sign-out on shared devices | Facility devices may be shared | None (P59) | Field deployment |
+| O61 | Keeping unsaved work after a power cut | Storing it on the device would put patient data at rest | Not kept (P53) | Offline stage |
+| O62 | A facility OTP / SC register | See O34 | Any active location may be chosen | A facility-service register (O34) |
+| O63 | Search by caregiver phone | The patient search does not take a phone number | Search by name, sex, date of birth and registration site only | A search change in the API |
+| O64 | MUAC in mm or cm on screen | The card prints cm; staff may type either | mm with cm beside it (P50) | MO decision |
+| O65 | Other languages | Hausa and other local languages may be needed | English only (P56) | A translation stage |
+| O66 | Printing the transfer slip | Annex 11 / 17 is a paper slip | No printing (P57) | MO decision |
+| O67 | Account activation and password reset without email | Many facilities have no email | Accounts are set up by an administrator script | An account-management stage |
+| O68 | Visit due dates | See O41 | Not shown | A scheduling stage (O41) |
+| O69 | Programme logo and colours | The V1 guide gives neutral tokens only | Neutral teal and slate, no logo | Programme decision |
