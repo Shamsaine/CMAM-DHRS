@@ -18,6 +18,7 @@ from cmam_dhrs.modules.otp.visit_router import router as otp_visit_router
 from cmam_dhrs.modules.otp.warning_router import router as otp_warning_router
 from cmam_dhrs.modules.patients.router import router as patient_router
 from cmam_dhrs.modules.reference_data.router import router as reference_router
+from cmam_dhrs.modules.reports.router import router as report_router
 from cmam_dhrs.modules.sfp.exit_router import router as sfp_exit_router
 from cmam_dhrs.modules.sfp.intervention_router import router as sfp_intervention_router
 from cmam_dhrs.modules.sfp.ration_router import router as sfp_ration_router
@@ -58,3 +59,4 @@ router.include_router(otp_warning_router)
 router.include_router(otp_transfer_router)
 router.include_router(transfer_router)
 router.include_router(clinical_rule_router)
+router.include_router(report_router)

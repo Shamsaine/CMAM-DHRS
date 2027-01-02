@@ -26,6 +26,7 @@ NO_STORE_PREFIXES = (
     "/otp",
     "/transfers",
     "/clinical-rule-sets",
+    "/reports",
 )
 
 

@@ -26,9 +26,13 @@ DISPLAY_FUNCTION = "get_values_for_display"
 EVALUATION_CONSUMER = "modules/otp/warning_service.py"
 EVALUATION_MODULE = "cmam_dhrs.modules.clinical_rules.evaluation"
 EVALUATION_FUNCTION = "get_values_for_evaluation"
+# Stage 20: exactly one more, the monthly report's targets, sending days and carton size
+# (decision register P71, P73, P80), through the same evaluation function.
+REPORT_CONSUMER = "modules/reports/targets.py"
 CONSUMERS = {
     DISPLAY_CONSUMER: (DISPLAY_MODULE, (DISPLAY_FUNCTION,)),
     EVALUATION_CONSUMER: (EVALUATION_MODULE, (EVALUATION_FUNCTION,)),
+    REPORT_CONSUMER: (EVALUATION_MODULE, (EVALUATION_FUNCTION,)),
 }
 RULE_TABLE_NAMES = ("clinical_rule_values", "clinical_rule_sets", "ClinicalRuleValue")
 
@@ -150,10 +154,11 @@ def test_no_module_outside_clinical_rules_imports_or_reads_rule_values():
         if any(name in source for name in RULE_TABLE_NAMES):
             offenders.append(relative)
     assert offenders == []
-    # Exactly two consumers, each with its own function.
+    # Exactly three consumers: the display read, and the evaluation read for the warnings and
+    # the monthly report.
     assert consumers == {
         DISPLAY_MODULE: {DISPLAY_CONSUMER},
-        EVALUATION_MODULE: {EVALUATION_CONSUMER},
+        EVALUATION_MODULE: {EVALUATION_CONSUMER, REPORT_CONSUMER},
     }
 
 
@@ -187,6 +192,14 @@ def test_display_consumer_rule_is_exact(relative, source, allowed):
         ),
         (
             "modules/otp/visits.py",
+            f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n",
+            False,
+        ),
+        (REPORT_CONSUMER, f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n", True),
+        (REPORT_CONSUMER, f"from {DISPLAY_MODULE} import {DISPLAY_FUNCTION}\n", False),
+        (REPORT_CONSUMER, f"from {EVALUATION_MODULE} import EvaluationRuleSet\n", False),
+        (
+            "modules/reports/service.py",
             f"from {EVALUATION_MODULE} import {EVALUATION_FUNCTION}\n",
             False,
         ),

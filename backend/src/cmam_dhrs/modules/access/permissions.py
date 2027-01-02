@@ -39,6 +39,7 @@ PERMISSIONS = {
     "otp.home_visits.read": "Read OTP home visits",
     "otp.home_visits.create": "Request OTP home visits and record their result or cancellation",
     "otp.home_visits.correct": "Correct OTP home visits",
+    "reports.read": "Read the monthly CMAM report and its trend",
     "cmam.episodes.close": "Close CMAM Episodes with no active enrollment",
     "transfers.read": "Read transfers sent from or addressed to a site",
     "transfers.create": "Record transfers and refusals of transfer",

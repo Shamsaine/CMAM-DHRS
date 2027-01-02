@@ -16,6 +16,7 @@ pytestmark = pytest.mark.integration
 pytest_plugins = ("test_locations",)
 STAGE18 = "c7f3a2d91e58"
 PARENT = "b6d2e8f4a913"
+STAGE20 = "d4e9b7a2c613"
 KEYS = {
     "otp.home_visit.weight_loss_visits",
     "otp.home_visit.static_weight_visits",
@@ -60,13 +61,17 @@ async def seed(world, migration):
         await connection.run_sync(migration.seed_no_oedema)
 
 
-async def test_stage18_is_head_and_seeds_are_exact_idempotent_and_conflict_checked(world):
+async def test_stage18_is_parent_of_head_and_seeds_are_exact_idempotent_and_conflict_checked(
+    world,
+):
     w = world
     migration = load_migration(STAGE18)
-    assert HEAD == STAGE18 == await version(w)
+    # Stage 20 adds one migration (reports.read) on top of Stage 18.
+    assert HEAD == await version(w) == STAGE20
+    assert load_migration(STAGE20).down_revision == STAGE18
     assert (migration.revision, migration.down_revision) == (STAGE18, PARENT)
     assert {key for key, *_ in migration.RULE_VALUES} == KEYS
-    assert await totals(w) == (61, 31, 128, 67)
+    assert await totals(w) == (62, 31, 128, 67)
     async with w.env.database.session_factory() as db, db.begin():
         values = list(
             await db.scalars(select(ClinicalRuleValue).where(ClinicalRuleValue.rule_key.in_(KEYS)))
@@ -90,7 +95,7 @@ async def test_stage18_is_head_and_seeds_are_exact_idempotent_and_conflict_check
         assert no_oedema.reference_set_id == migration.OEDEMA_SET_ID
     for _ in range(2):
         await seed(w, migration)
-    assert await totals(w) == (61, 31, 128, 67)
+    assert await totals(w) == (62, 31, 128, 67)
 
     # A rule value with other content is refused, naming the key only.
     await execute(
@@ -152,8 +157,8 @@ async def test_stage18_downgrade_refuses_each_kind_of_stage18_data_naming_kinds_
         with pytest.raises(RuntimeError, match="Stage 18 downgrade refused: " + reason) as failure:
             await w.env.migrate(PARENT, downgrade=True)
         assert admission["id"] not in str(failure.value)
-        assert await version(w) == STAGE18
-        assert await totals(w) == (61, 31, 128, 67)
+        assert await version(w) == HEAD
+        assert await totals(w) == (62, 31, 128, 67)
 
     await refused('records use the value "No oedema"')
     await execute(w, "UPDATE otp_admissions SET bilateral_pitting_oedema_id = NULL")
@@ -199,8 +204,8 @@ async def test_stage18_roundtrip_without_stage18_data(world):
         )
         assert await db.scalar(text("SELECT count(*) FROM otp_admissions")) == 1
     await w.env.migrate()
-    assert await version(w) == STAGE18
-    assert await totals(w) == (61, 31, 128, 67)
+    assert await version(w) == HEAD
+    assert await totals(w) == (62, 31, 128, 67)
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.scalar(text("SELECT count(*) FROM otp_admissions")) == 1
         # Neither direction writes an audit event.

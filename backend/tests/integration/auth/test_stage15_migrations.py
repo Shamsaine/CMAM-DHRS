@@ -268,7 +268,7 @@ async def test_part_b_seeds_are_exact_idempotent_and_admin_only(world):
             await connection.run_sync(migration.seed_reference_set)
             await connection.run_sync(migration.seed_permissions)
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 61
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 62
         assert (
             await db.scalar(
                 select(func.count())

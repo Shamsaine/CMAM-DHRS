@@ -925,6 +925,7 @@ async def test_openapi_lists_transfer_routes_and_no_delete(world):
     # Stage 17 adds 12 paths (follow-up list, absences, attendance, home visits, defaulters,
     # death reports and follow-up guidance).
     # Stage 18 adds 2 (weight-for-height lookup and advisory warnings).
-    assert len(paths) == 107
+    # Stage 20 adds 3 (monthly report, trend and the children behind a number).
+    assert len(paths) == 110
     for name in ("OtpTransferCreate", "TransferCorrection", "InboundOtpAdmissionCreate"):
         assert schema["components"]["schemas"][name].get("additionalProperties") is False

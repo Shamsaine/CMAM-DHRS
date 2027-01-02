@@ -223,8 +223,9 @@ async def test_seeds_are_idempotent_conflict_refusing_and_admin_only(world):
     # four-value ng_otp_exit_category set, so head holds 80 + 4 ng_otp_* values. Stage 16 adds
     # five transfers.* permissions (its reason sets are not ng_otp_*); Stage 17 adds three
     # otp.home_visits.* permissions (its reason sets are not ng_otp_* either). Stage 18 adds
-    # ng_otp_oedema_grade.no_oedema and 14 values to the same rule set.
-    assert before == (85, 61, len(migration.RULE_VALUES) + 14)
+    # ng_otp_oedema_grade.no_oedema and 14 values to the same rule set. Stage 20 adds the
+    # reports.read permission.
+    assert before == (85, 62, len(migration.RULE_VALUES) + 14)
     async with w.env.database.engine.begin() as connection:
         for _ in range(2):
             await connection.run_sync(migration.seed_reference_sets)

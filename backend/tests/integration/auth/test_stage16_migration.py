@@ -91,7 +91,7 @@ async def test_stage16_is_head_and_seeds_are_exact_idempotent_and_admin_only(wor
             await connection.run_sync(migration.seed_reference_sets)
             await connection.run_sync(migration.seed_permissions)
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 61
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 62
         assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
         assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 128
     await execute(
@@ -183,7 +183,7 @@ async def test_stage16_roundtrip_without_stage16_data(world):
     await w.env.migrate()
     assert await version(w) == HEAD
     async with w.env.database.session_factory() as db, db.begin():
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 61
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 62
         assert await db.scalar(select(func.count()).select_from(ReferenceSet)) == 31
         assert await db.scalar(select(func.count()).select_from(ReferenceValue)) == 128
         # The upgrade changes no existing data and writes no audit events.

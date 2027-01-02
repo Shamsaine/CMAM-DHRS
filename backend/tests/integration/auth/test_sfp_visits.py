@@ -512,7 +512,7 @@ async def test_stage9_migration_roundtrip_preserves_stage8_admission_and_permiss
     await w.env.migrate()
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.get(SfpAdmission, UUID(admission["id"])) is not None
-        assert await db.scalar(select(func.count()).select_from(Permission)) == 61
+        assert await db.scalar(select(func.count()).select_from(Permission)) == 62
         grants = list(
             await db.scalars(
                 select(Permission.code)
@@ -522,7 +522,7 @@ async def test_stage9_migration_roundtrip_preserves_stage8_admission_and_permiss
             )
         )
         assert set(grants) == set(migration.PERMISSIONS)
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "c7f3a2d91e58"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "d4e9b7a2c613"
     async with w.env.database.engine.begin() as connection:
 
         def check_schema(sync_connection):
@@ -550,4 +550,4 @@ async def test_stage9_downgrade_refuses_to_drop_real_visit_history(world):
         await w.env.migrate("8b2d7f4a1c60", downgrade=True)
     async with w.env.database.session_factory() as db, db.begin():
         assert await db.get(SfpFollowUpVisit, UUID(visit["id"])) is not None
-        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "c7f3a2d91e58"
+        assert await db.scalar(text("SELECT version_num FROM alembic_version")) == "d4e9b7a2c613"

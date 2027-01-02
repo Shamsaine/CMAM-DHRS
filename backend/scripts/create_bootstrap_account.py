@@ -6,6 +6,9 @@ import getpass
 import sys
 import warnings
 
+# Loads every ORM model, so that foreign keys between modules resolve (for example
+# audit_events.location_id). Without it the script fails when run on its own.
+import cmam_dhrs.db.metadata  # noqa: F401
 from cmam_dhrs.core.config import get_settings
 from cmam_dhrs.core.logging import configure_logging
 from cmam_dhrs.db.session import Database

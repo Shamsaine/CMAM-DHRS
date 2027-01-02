@@ -2574,3 +2574,39 @@ The only backend change in Stage 19 is that `/otp`, `/transfers` and `/clinical-
 responses now carry `Cache-Control: no-store` and `Pragma: no-cache`, like every other
 authenticated prefix (`core/middleware.py`). `tests/api/test_cache_headers.py` checks a response
 for each prefix and checks every secured path in the OpenAPI document against the list.
+
+## Stage 20 - Monthly CMAM report (Annex 9 and 10) and overview
+
+A read-only module, `modules/reports`, calculates the monthly OTP report from the records each
+time it is asked. Nothing is stored, submitted or locked (P64, O70). How every Annex 9 and 10
+cell is counted, and which cells cannot be filled, is in
+[`docs/source_forms/NG-Monthly-Report-Annex9-Annex10-mapping.md`](../docs/source_forms/NG-Monthly-Report-Annex9-Annex10-mapping.md).
+
+### Stage 20 endpoints
+
+| Method and path | What it returns |
+|---|---|
+| `GET /api/v1/reports/otp/monthly?month=YYYY-MM&location_id=` | Lines A to H, rates with their targets, new cases by sex, RUTF, changes to earlier reports, rows by State, LGA or site. HIV totals only with `otp.hiv_status.read` (the field is absent otherwise) |
+| `GET /api/v1/reports/otp/trend?month=YYYY-MM&months=1..24&location_id=` | The same lines for each month up to `month` (default 12), and the new cases of `month` by age group, criterion and referral. Never HIV totals |
+| `GET /api/v1/reports/otp/monthly/children?month=&line=&location_id=&page=&page_size=` | The children behind one number. Also needs `otp.admissions.read`, and `otp.exits.read` or `transfers.read` for exit and transfer lines |
+
+- **Permission**: `reports.read`, added by migration `d4e9b7a2c613` (parent `c7f3a2d91e58`) and
+  granted to `system_administrator`. The downgrade removes the grant and the permission.
+- **Scope**: without `location_id`, every place the caller may see. A place outside the caller's
+  scope answers `404 REPORT_PLACE_NOT_FOUND`, the same as a place that does not exist.
+- **Months**: `400 REPORT_MONTH_INVALID` for a bad code, `400 REPORT_MONTH_IN_FUTURE` for a month
+  after today. The current month is counted up to today and marked `month_complete: false`.
+- **One counting function** (`counting.py`): each OTP enrollment is put on the lines by its
+  `enrolled_on` and `ended_on`, its admission category and age, its exit category and its
+  transfer. A transfer counts in F unless it was cancelled or refused; a death in transit is a
+  death (E2) at the sending site. An enrollment that ended with no exit and no transfer is
+  counted separately (`unexplained_exits`) so the report never hides it.
+- **Rates** are each discharge divided by all discharges (E1+E2+E3+E4), rounded half up to one
+  decimal. A target is met or not on the exact ratio, never on the rounded percentage (P71).
+  With no discharges there is no rate.
+- **Reads** run in one `REPEATABLE READ READ ONLY` transaction, with a fixed number of
+  statements whatever the number of months or places. About 5,000 enrollments: the 24-month
+  trend took 2.41 s and the monthly report for all places 0.75 s in the test.
+- `/reports` responses carry `Cache-Control: no-store` like the other authenticated prefixes.
+- Reporting values (targets, sending days, sachets per carton) are read through the clinical
+  rules service only (`targets.py`).
