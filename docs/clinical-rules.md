@@ -308,3 +308,21 @@ seeded, because the card records no measurement site (O53).
 | 2016 unisex weight-for-height table (Annex 2) | Documented, not used (P33) | O47 |
 | Table 3.2 rectal temperature limits | The card records no measurement site | O53 |
 | Table 3.2 cells whose alignment in the PDF text could not be read with certainty | Not guessed | none |
+
+### Used by the monthly report (Stage 20)
+
+The report module reads these values through the clinical rules service
+(`get_values_for_evaluation`), like the warnings. No value is written into report code, and a
+static test keeps them out of the front end.
+
+| Rule key | Used for |
+|---|---|
+| `reporting.target.recovered_rate_min` | The recovered-rate target and "meets / does not meet" |
+| `reporting.target.death_rate_max` | The death-rate target |
+| `reporting.target.defaulter_rate_max` | The defaulter-rate target |
+| `reporting.deadline_day.facility_to_lga`, `.lga_to_state`, `.state_to_federal` | The sentence "The guideline asks for this report … by …" for the level of the place |
+| `otp.rutf.sachets_per_carton` | RUTF consumption in boxes beside sachets |
+
+A rate is compared with its target on the exact ratio, never on the rounded percentage (P71);
+for example 74.96 % is shown as 75.0 % and does not meet "> 75 %". The non-recovered rate has no
+target in Table 7.3, so none is shown. The targets stay PROVISIONAL with the rest of the set (O19).

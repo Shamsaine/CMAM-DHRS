@@ -11,6 +11,7 @@ import { Button, LinkButton } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
 import { Alert, EmptyState, ErrorState, LoadingState } from "../../components/Feedback";
 import { inputClass } from "../../components/Field";
+import { DateInput } from "../../components/inputs";
 import { PageHeader, Section } from "../../components/Layout";
 import { formatDate, isIsoDate, utcToday } from "../../lib/dates";
 import { t } from "../../text/en";
@@ -182,13 +183,13 @@ export function DefaultersPage() {
               <label htmlFor={`${id}-from`} className="font-semibold">
                 {df.exitFrom}
               </label>
-              <input id={`${id}-from`} type="date" max={utcToday()} className={`${inputClass} max-w-52`} value={draft.exitFrom} onChange={(event) => setDraft({ ...draft, exitFrom: event.target.value })} />
+              <DateInput id={`${id}-from`} max={utcToday()} value={draft.exitFrom} onChange={(event) => setDraft({ ...draft, exitFrom: event.target.value })} />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor={`${id}-to`} className="font-semibold">
                 {df.exitTo}
               </label>
-              <input id={`${id}-to`} type="date" max={utcToday()} className={`${inputClass} max-w-52`} value={draft.exitTo} onChange={(event) => setDraft({ ...draft, exitTo: event.target.value })} />
+              <DateInput id={`${id}-to`} max={utcToday()} value={draft.exitTo} onChange={(event) => setDraft({ ...draft, exitTo: event.target.value })} />
             </div>
             {select("deathReported", df.deathReportedFilter, [
               { value: "", label: t.followUp.any },

@@ -29,15 +29,41 @@ export function codeName(code: string): string {
   return t.checks.names[code] ?? `${t.checks.unknownCode} ${code}`;
 }
 
+const CRITERION_NAMES: Record<string, string> = {
+  oedema: t.admission.criterionOedema,
+  muac: t.admission.criterionMuac,
+  wfh: t.admission.criterionWfh,
+};
+
+/** The unit implied by the ending of a value's name, if any. */
+function unitOf(key: string): string | null {
+  const u = t.checks.units;
+  if (key.endsWith("g_per_kg_per_week")) return u.gPerKgPerWeek;
+  if (key.endsWith("_kg")) return u.kg;
+  if (key.endsWith("_mm")) return u.mm;
+  if (key.endsWith("_cm")) return u.cm;
+  if (key.endsWith("_c")) return u.celsius;
+  if (key.endsWith("per_minute")) return u.perMinute;
+  if (key === "age_months" || key === "below_months") return u.months;
+  if (key.startsWith("days_") || key.endsWith("_days") || key === "within_days") return u.days;
+  if (key.startsWith("weeks_since")) return u.weeks;
+  return null;
+}
+
+/** A plain label with its unit, for example "Latest weight (kg)". Unknown names are spaced out. */
 function humanKey(key: string): string {
+  const known = t.checks.valueLabels[key];
   const spaced = key.replace(/_/g, " ");
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  const name = known ?? spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  const unit = unitOf(key);
+  return unit ? `${name} (${unit})` : name;
 }
 
 function renderValue(value: unknown): ReactNode {
   if (value === null || value === undefined || value === "") return t.app.notRecorded;
   if (typeof value === "string") return isIsoDate(value) ? formatDate(value) : value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "boolean") return value ? t.app.yes : t.app.no;
+  if (typeof value === "number") return String(value);
   if (Array.isArray(value)) {
     if (value.every((item) => typeof item !== "object" || item === null)) return value.map((item) => renderValue(item)).join(", ");
     return (
@@ -54,7 +80,7 @@ function renderValue(value: unknown): ReactNode {
         {Object.entries(value as Record<string, unknown>).map(([key, inner]) => (
           <div key={key} className="flex flex-wrap gap-1">
             <dt className="text-slate-700">{humanKey(key)}:</dt>
-            <dd>{renderValue(inner)}</dd>
+            <dd>{(key === "criterion" || key === "admission_criterion") && typeof inner === "string" ? (CRITERION_NAMES[inner] ?? inner) : renderValue(inner)}</dd>
           </div>
         ))}
       </dl>

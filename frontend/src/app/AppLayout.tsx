@@ -26,6 +26,7 @@ const items: NavItem[] = [
   { to: "/app/follow-up", label: t.nav.followUp, icon: "↻", permission: "otp.admissions.read", phone: true },
   { to: "/app/transfers", label: t.nav.transfers, icon: "⇄", permission: "transfers.read", phone: true },
   { to: "/app/defaulters", label: t.nav.defaulters, icon: "?", permission: "otp.exits.read" },
+  { to: "/app/reports", label: t.nav.reports, icon: "▤", permission: "reports.read" },
   { to: "/app/sites", label: t.nav.sites, icon: "▦", permission: "locations.read" },
 ];
 
@@ -112,10 +113,10 @@ export function AppLayout() {
 
   return (
     <div className="min-h-screen md:flex">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:p-2">
+      <a href="#main" className="print:hidden sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:p-2">
         {t.app.skipToContent}
       </a>
-      <aside className="hidden w-60 shrink-0 flex-col gap-4 border-r border-slate-200 bg-white p-4 md:flex">
+      <aside className="hidden print:hidden w-60 shrink-0 flex-col gap-4 border-r border-slate-200 bg-white p-4 md:flex">
         <p className="px-3 text-lg font-bold text-brand-900">{t.app.name}</p>
         <nav aria-label={t.nav.label} className="flex flex-col gap-1">
           {visible.map((item) => (
@@ -133,11 +134,11 @@ export function AppLayout() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2">
+        <header className="flex flex-wrap items-center justify-between gap-2 print:hidden border-b border-slate-200 bg-white px-4 py-2">
           <p className="text-lg font-bold text-brand-900 md:hidden">{t.app.name}</p>
           <WorkingAt />
         </header>
-        <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-4 md:pb-10">
+        <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-4 md:pb-10 print:max-w-none print:p-0">
           {session.notice === "other_account" ? (
             <div className="mb-4">
               <Alert tone="info" title={t.login.otherAccount} role="status" />
@@ -146,7 +147,7 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
-      <nav aria-label={t.nav.label} className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white md:hidden">
+      <nav aria-label={t.nav.label} className="print:hidden fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white md:hidden">
         <ul className="grid grid-cols-5">
           {phoneItems.map((item) => (
             <li key={item.to}>

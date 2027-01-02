@@ -34,15 +34,22 @@ export function CheckList({
       <div className="flex flex-col gap-1">
         {choices.map((choice) => (
           <label key={choice.code} className="flex min-h-11 cursor-pointer items-start gap-3 py-1">
+            {/* The name is the label only; the guideline's source text is its description. */}
             <input
               type="checkbox"
               className="mt-0.5 h-5 w-5 shrink-0 accent-brand-700"
+              aria-labelledby={`${id}-${choice.code}-label`}
+              aria-describedby={choice.description ? `${id}-${choice.code}-description` : undefined}
               checked={value.includes(choice.code)}
               onChange={(event) => onChange(event.target.checked ? [...value, choice.code] : value.filter((code) => code !== choice.code))}
             />
             <span>
-              {choice.label}
-              {choice.description ? <span className="block text-sm text-slate-700">{choice.description}</span> : null}
+              <span id={`${id}-${choice.code}-label`}>{choice.label}</span>
+              {choice.description ? (
+                <span id={`${id}-${choice.code}-description`} className="block text-sm text-slate-700">
+                  {choice.description}
+                </span>
+              ) : null}
             </span>
           </label>
         ))}

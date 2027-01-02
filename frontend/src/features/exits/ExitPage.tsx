@@ -111,11 +111,19 @@ function CategoryChoice({ form, locked }: { form: UseFormReturn<FormValues>; loc
               value={category.code}
               disabled={locked}
               className="mt-0.5 h-5 w-5 accent-brand-700"
+              aria-labelledby={`${id}-${category.code}-label`}
+              aria-describedby={category.description ? `${id}-${category.code}-description` : undefined}
               {...form.register("exit_category_code", { required: t.errors.field.chooseOne })}
             />
             <span>
-              <span className="font-semibold">{category.label}</span>
-              {category.description ? <span className="block text-sm text-slate-700">{category.description}</span> : null}
+              <span id={`${id}-${category.code}-label`} className="font-semibold">
+                {category.label}
+              </span>
+              {category.description ? (
+                <span id={`${id}-${category.code}-description`} className="block text-sm text-slate-700">
+                  {category.description}
+                </span>
+              ) : null}
             </span>
           </label>
         ))}

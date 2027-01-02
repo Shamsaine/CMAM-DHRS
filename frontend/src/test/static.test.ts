@@ -64,3 +64,28 @@ describe("one save at a time", () => {
     expect(hits).toEqual([]);
   });
 });
+
+describe("the report screens never work out a number", () => {
+  // Every count, percentage and total comes from the server (Stage 20). The report
+  // screens may only show it. Strings and comments are removed first; moving between
+  // pages of a list is the one sum allowed.
+  const reports = source.filter((file) => file.path.startsWith("features/reports/"));
+  const strip = (text: string) =>
+    text
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "")
+      .replace(/`(?:\\.|[^`\\])*`/g, '""')
+      .replace(/"(?:\\.|[^"\\])*"/g, '""')
+      .replace(/'(?:\\.|[^'\\])*'/g, '""')
+      .replace(/\bpage [-+] 1\b/g, "page");
+  const arithmetic = [/\s[-+*/%]\s/, /\bMath\./, /\.reduce\(/, /[-+*/]=/, /\+\+|--(?!>)/, /\bparseFloat\(/, /\.toFixed\(/];
+
+  it("finds the report files", () => {
+    expect(reports.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it.each(arithmetic.map((pattern) => [pattern.source, pattern]))("no %s in features/reports", (_name, pattern) => {
+    const hits = reports.filter((file) => (pattern as RegExp).test(strip(file.text))).map((file) => file.path);
+    expect(hits).toEqual([]);
+  });
+});

@@ -123,16 +123,7 @@ export function HomePage() {
 
   return (
     <>
-      <PageHeader
-        title={t.titles.home}
-        actions={
-          access.can("patients.create") ? (
-            <LinkButton to="/app/patients/new" variant="primary">
-              {t.home.register}
-            </LinkButton>
-          ) : null
-        }
-      />
+      <PageHeader title={t.titles.home} />
       <div className="flex flex-col gap-4">
         {noFacility ? (
           <Alert tone="attention" title={t.device.noSiteYet}>
@@ -163,6 +154,12 @@ export function HomePage() {
               {t.patients.search}
             </Button>
           </form>
+          {/* Search first: staff look for the child before registering a new one. */}
+          {access.can("patients.create") ? (
+            <LinkButton to="/app/patients/new" className="mt-3">
+              {t.home.register}
+            </LinkButton>
+          ) : null}
         </Section>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <ShortList title={t.home.inOtp} query={inOtp} seeAll="/app/follow-up" />
@@ -171,6 +168,13 @@ export function HomePage() {
           <ShortList title={t.home.openHomeVisits} query={homeVisits} seeAll="/app/follow-up" />
         </div>
         {siteId && pending.data ? <p className="text-sm text-slate-700">{t.home.transfersLoadedNote}</p> : null}
+        {siteId && access.can("reports.read") ? (
+          <p>
+            <Link to={`/app/reports?${new URLSearchParams({ place: siteId }).toString()}`} className="font-semibold text-brand-800 underline">
+              {t.home.monthlyReport}
+            </Link>
+          </p>
+        ) : null}
       </div>
     </>
   );

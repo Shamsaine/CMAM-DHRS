@@ -80,8 +80,7 @@ in step across tabs.
 ### Features in development
 
 The **Features in development** page (in the account menu) lists what is planned but not part of
-the demo: offline use, other staff roles, RUTF stock, the monthly report and dashboard, inpatient
-care, SFP and other languages. It gives no dates and makes no promises.
+the demo: offline use, other staff roles, RUTF stock, inpatient care, SFP and other languages. It gives no dates and makes no promises.
 
 ### Production build
 
@@ -145,10 +144,11 @@ frontend/
   src/
     api/         one HTTP client, session, typed errors, query flattening, save states
     app/         App, router, layout and navigation, session gate, query client
-    components/  buttons, fields, inputs, three-state fields, dialogs, messages, error summary
+    components/  buttons, fields, inputs, three-state fields, dialogs, messages, error summary,
+                 charts (SVG, no chart library)
     features/    one folder per area: auth, sites, home, patients, otp, visits, warnings,
                  assessment, treatments, exits, home-visits, transfers, follow-up, defaulters,
-                 profile, shared (fields, corrections), misc
+                 profile, reports, shared (fields, corrections), misc
     lib/         dates, decimals, MUAC, form conversion, corrections, one-save-at-a-time,
                  permissions, device choices
     text/en.ts   every visible word
@@ -159,7 +159,29 @@ frontend/
 Each feature folder has an `api.ts` with named functions such as `recordVisit`. Screens call
 those functions and never the HTTP client.
 
-## Session handling
+## Monthly report and overview (Stage 20)
+
+**Reports** (under *More* on a phone) opens the monthly CMAM report (RPT-01). Its tabs lead to
+the overview (DSH-01) and the print view (RPT-03). Home links to the report of the "Working at"
+site. The month and place are kept in the address bar (ids and the month only), so a report can be
+opened again or sent as a link.
+
+- **The server counts everything.** The screens show the numbers, rates and target results the
+  API returns; they never add, divide, round or compare a number. A static test
+  (`src/test/static.test.ts`) fails if `features/reports` contains arithmetic; moving between
+  pages of a list is the only exception.
+- **Every number that is not 0 is a link** to the children behind it (RPT-02), when the account
+  may read those records. Without the list permissions the numbers are shown without links.
+- **"Not in the system yet", "Not recorded" and "No discharges"** are shown as words, never as 0.
+- **Print view**: A4 landscape in the layout of Annex 9 (Annex 10 rows for an LGA or a State). No
+  child's name, no navigation and no buttons on paper. HIV totals are printed only when ticked.
+  Print with the browser's own Print (the **Print** button opens it).
+- **Overview**: figures for the month, three charts over 12 months (children in OTP at the end of
+  the month, admissions and exits, the three rates with their targets) and the new cases of the
+  month. Each chart has a **Show as table** view with the same numbers; series differ by colour,
+  line dash and marker, so colour is never the only sign. A month with no discharges is a gap.
+  HIV totals are never on the overview.
+
 
 - The access token lives in memory only. The refresh token is an HttpOnly cookie that the page
   cannot read.
@@ -206,6 +228,8 @@ those functions and never the HTTP client.
   status is shown only in its own closed section, and only when the server says
   `hiv_status_visible`.
 - Tests, screenshots and examples use invented children only.
+- The list behind a report number has the line code in its address (for deaths the neutral
+  `e2`), never a name; its title names the line, never a child. The print view carries no name.
 
 ## Limits (backend gaps)
 
@@ -226,6 +250,9 @@ those functions and never the HTTP client.
 - Which transfer reasons go with which movement is not in the reference data; the app shows the
   inpatient set for transfers to inpatient care and the outpatient set otherwise.
 - Which home-visit fields may be set in each status is known only in server code.
+- The place chooser on the report lists the first 100 locations (demo scale).
+- The report is not stored, submitted or locked (O70); a later correction changes an earlier
+  month's numbers (O71).
 
 ## What offline needs first (from the backend)
 

@@ -9,6 +9,7 @@ import { useFacilities } from "../../app/AppLayout";
 import { Button, LinkButton } from "../../components/Button";
 import { Alert, EmptyState, ErrorState, LoadingState } from "../../components/Feedback";
 import { inputClass } from "../../components/Field";
+import { DateInput } from "../../components/inputs";
 import { PageHeader, Section } from "../../components/Layout";
 import { formatDate, isIsoDate, utcToday } from "../../lib/dates";
 import { t } from "../../text/en";
@@ -139,7 +140,7 @@ export function FollowUpPage() {
                 <label htmlFor={`${id}-before`} className="font-semibold">
                   {f.lastAttendedBefore} <span className="font-normal text-slate-600">– {t.app.optional}</span>
                 </label>
-                <input id={`${id}-before`} type="date" max={utcToday()} className={`${inputClass} max-w-52`} value={draft.lastAttendedBefore} onChange={(event) => setDraft({ ...draft, lastAttendedBefore: event.target.value })} />
+                <DateInput id={`${id}-before`} max={utcToday()} value={draft.lastAttendedBefore} onChange={(event) => setDraft({ ...draft, lastAttendedBefore: event.target.value })} />
               </div>
               <div className="flex flex-col gap-1">
                 <label htmlFor={`${id}-hv`} className="font-semibold">

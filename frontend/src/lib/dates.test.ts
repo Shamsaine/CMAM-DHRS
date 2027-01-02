@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatTimestamp, isAfterUtcToday, isIsoDate, utcToday } from "./dates";
+import { formatDate, formatDateLong, formatMonth, formatMonthShort, formatTimestamp, isAfterUtcToday, isIsoDate, isMonthCode, shiftMonth, utcToday } from "./dates";
 
 describe("dates around midnight in Lagos (UTC+1)", () => {
   // 00:30 in Lagos on 1 January 2027 is 23:30 UTC on 31 December 2026.
@@ -28,5 +28,26 @@ describe("dates around midnight in Lagos (UTC+1)", () => {
     expect(isIsoDate("2027-02-29")).toBe(false);
     expect(isIsoDate("2028-02-29")).toBe(true);
     expect(isIsoDate("2027-1-1")).toBe(false);
+  });
+
+  it("reads a date back in words, with the weekday", () => {
+    expect(formatDateLong("2027-01-05")).toBe("Tuesday 5 January 2027");
+    expect(formatDateLong("2024-02-29")).toBe("Thursday 29 February 2024");
+    expect(formatDateLong("2027-02-30")).toBe("");
+    expect(formatDateLong("")).toBe("");
+  });
+});
+
+describe("months for the report", () => {
+  it("checks, shifts and names months", () => {
+    expect(isMonthCode("2025-03")).toBe(true);
+    expect(isMonthCode("2025-13")).toBe(false);
+    expect(isMonthCode("2025-3")).toBe(false);
+    expect(shiftMonth("2025-01", -1)).toBe("2024-12");
+    expect(shiftMonth("2024-12", 1)).toBe("2025-01");
+    expect(shiftMonth("2025-03", -11)).toBe("2024-04");
+    expect(formatMonth("2025-03")).toBe("March 2025");
+    expect(formatMonthShort("2024-02")).toBe("Feb 2024");
+    expect(formatMonth("nonsense")).toBe("");
   });
 });

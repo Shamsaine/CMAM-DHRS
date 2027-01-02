@@ -53,6 +53,11 @@ export function apiEnv(): Record<string, string> {
     AUTH_LOGIN_IP_LIMIT: "5000",
     AUTH_RATE_LIMIT_PREFIX: "cmam:e2e:auth:login",
     LOG_LEVEL: "WARNING",
+    // The demo laptop runs other projects too: a slow database step waits up to 30 s here.
+    INFRASTRUCTURE_TIMEOUT_SECONDS: "30",
+    // One-minute access tokens, so that the session journeys cross a real expiry and every
+    // longer test refreshes its session as a person's would.
+    JWT_ACCESS_TOKEN_TTL_MINUTES: "1",
     PYTHONDONTWRITEBYTECODE: "1",
   };
 }

@@ -13,7 +13,7 @@ import { Alert, ErrorState, LoadingState, ServerError } from "../../components/F
 import { Field } from "../../components/Field";
 import { applyServerIssues, bodyPath } from "../../components/formErrors";
 import { DateInput, NumberInput, SelectInput, TextArea, TextInput } from "../../components/inputs";
-import { PageHeader, SaveBar, Section } from "../../components/Layout";
+import { CollapsibleSection, PageHeader, SaveBar, Section } from "../../components/Layout";
 import { TriStateField } from "../../components/TriState";
 import { UnsavedChanges, useLeaveAllowed } from "../../components/UnsavedChanges";
 import { formatDate, utcToday } from "../../lib/dates";
@@ -429,6 +429,22 @@ function VisitForm({
     respiratory_rate_per_min: t.visit.respiratoryRate,
     rutf_sachets_dispensed: t.visit.sachets,
   };
+  // The sections of the card, with the fields each holds (for "n of m filled in" and errors).
+  const sectionFields = {
+    measurements: ["weight_kg", "height_length_cm", "muac_mm", "bilateral_pitting_oedema_code", "wfh_value", "wfh_reference_standard", "weight_loss", "no_weight_change"],
+    symptoms: INTEGER_FIELDS.map(([name]) => name),
+    examination: ["temperature_c", "respiratory_rate_per_min", "dehydrated", "palmar_pallor_anaemia", "superficial_infection"],
+    action: ["rutf_test_code", "action_medication_required", "action_medication_details", "rutf_sachets_dispensed", "examiner_name", "visit_outcome_code"],
+  } satisfies Record<string, (keyof VisitValues)[]>;
+  const sectionState = (fields: readonly (keyof VisitValues)[]) => ({
+    filled: fields.filter((name) => {
+      const value = values[name];
+      return value !== "" && value !== null && value !== undefined;
+    }).length,
+    total: fields.length,
+    hasError: fields.some((name) => Boolean(errors[name])),
+  });
+
   const summary: SummaryItem[] = (Object.keys(labels) as (keyof VisitValues)[])
     .filter((name) => errors[name]?.message)
     .map((name) => ({ name, message: `${labels[name]}: ${errors[name]?.message}` }));
@@ -453,7 +469,7 @@ function VisitForm({
           </div>
         </Section>
 
-        <Section title={t.visit.measurements}>
+        <CollapsibleSection title={t.visit.measurements} startOpen {...sectionState(sectionFields.measurements)}>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="flex flex-col gap-1">
               <Field label={t.admission.weight} unit="kg" optional error={errors.weight_kg?.message} reading={decimalReading(values.weight_kg, 3)}>
@@ -516,9 +532,9 @@ function VisitForm({
             <TriStateField label={t.visit.weightLoss} registration={register("weight_loss")} />
             <TriStateField label={t.visit.noWeightChange} registration={register("no_weight_change")} />
           </div>
-        </Section>
+        </CollapsibleSection>
 
-        <Section title={t.visit.symptoms}>
+        <CollapsibleSection title={t.visit.symptoms} {...sectionState(sectionFields.symptoms)}>
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             {INTEGER_FIELDS.map(([name, label]) => (
               <Field key={name} label={label} unit={t.visit.days} optional error={errors[name]?.message}>
@@ -526,9 +542,9 @@ function VisitForm({
               </Field>
             ))}
           </div>
-        </Section>
+        </CollapsibleSection>
 
-        <Section title={t.visit.examination}>
+        <CollapsibleSection title={t.visit.examination} {...sectionState(sectionFields.examination)}>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Field label={t.visit.temperature} unit={t.visit.temperatureUnit} optional error={errors.temperature_c?.message} reading={decimalReading(values.temperature_c, 1)}>
               {({ id, describedBy, invalid }) => <NumberInput id={id} decimals describedBy={describedBy} invalid={invalid} {...register("temperature_c", { validate: rules.decimal(1) })} />}
@@ -542,9 +558,9 @@ function VisitForm({
             <TriStateField label={t.visit.pallor} registration={register("palmar_pallor_anaemia")} />
             <TriStateField label={t.visit.infection} registration={register("superficial_infection")} />
           </div>
-        </Section>
+        </CollapsibleSection>
 
-        <Section title={t.visit.action}>
+        <CollapsibleSection title={t.visit.action} startOpen {...sectionState(sectionFields.action)}>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Field label={t.visit.rutfTest} optional>
               {({ id }) => <SelectInput id={id} choices={rutf.data ?? []} {...register("rutf_test_code")} />}
@@ -570,7 +586,7 @@ function VisitForm({
               </Field>
             </div>
           </div>
-        </Section>
+        </CollapsibleSection>
 
         <SaveBar>
           <SaveButton state={state} label={submitLabel} />

@@ -2074,6 +2074,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/otp/monthly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Monthly
+         * @description The national monthly CMAM summary (2010 Annex 9; Annex 10 rows), calculated now from the
+         *     records. Nothing is stored. HIV totals only with otp.hiv_status.read at the place.
+         */
+        get: operations["monthly_api_v1_reports_otp_monthly_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/otp/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Trend
+         * @description The report lines for each of the ``months`` months ending with ``month``, and the new
+         *     cases of that month. Never HIV.
+         */
+        get: operations["trend_api_v1_reports_otp_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/otp/monthly/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Children
+         * @description The children behind one number of the monthly report. Its total always equals that
+         *     number for the same caller.
+         */
+        get: operations["children_api_v1_reports_otp_monthly_children_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2173,6 +2236,19 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "closed";
+        };
+        /** AgeGroups */
+        AgeGroups: {
+            /** Under 6 */
+            under_6: number;
+            /** From 6 To 23 */
+            from_6_to_23: number;
+            /** From 24 To 59 */
+            from_24_to_59: number;
+            /** From 60 */
+            from_60: number;
+            /** Not Recorded */
+            not_recorded: number;
         };
         /** ArrivalRecord */
         ArrivalRecord: {
@@ -2276,6 +2352,17 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+        };
+        /** BySex */
+        BySex: {
+            /** Male */
+            male: number;
+            /** Female */
+            female: number;
+            /** Not Recorded */
+            not_recorded: number;
+            /** Total */
+            total: number;
         };
         /** CancellationRecord */
         CancellationRecord: {
@@ -2396,6 +2483,50 @@ export interface components {
              */
             new_password: string;
         };
+        /** Changes */
+        Changes: {
+            /** Confirmed Alive */
+            confirmed_alive: number;
+            /** Death Reported */
+            death_reported: number;
+        };
+        /** ChildLine */
+        ChildLine: {
+            /**
+             * Admission Id
+             * Format: uuid
+             */
+            admission_id: string;
+            /** First Name */
+            first_name: string;
+            /** Middle Name */
+            middle_name: string | null;
+            /** Last Name */
+            last_name: string;
+            /** Registration Number */
+            registration_number: string | null;
+            site: components["schemas"]["PlaceView"];
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+        };
+        /** ChildPage */
+        ChildPage: {
+            /** Items */
+            items: components["schemas"]["ChildLine"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Line */
+            line: string;
+            /** Month */
+            month: string;
+        };
         /** ComponentView */
         ComponentView: {
             /** Code */
@@ -2411,6 +2542,20 @@ export interface components {
              * @default PROVISIONAL — PENDING STAKEHOLDER / CURRENT NATIONAL PROGRAMME VALIDATION
              */
             validation_status: string;
+        };
+        /**
+         * Criteria
+         * @description Admission criteria ticked on new cases; a child can have more than one.
+         */
+        Criteria: {
+            /** Oedema */
+            oedema: number;
+            /** Muac */
+            muac: number;
+            /** Wfh */
+            wfh: number;
+            /** None */
+            none: number;
         };
         /** DeathInTransitRecord */
         DeathInTransitRecord: {
@@ -2677,6 +2822,17 @@ export interface components {
             /** Environment */
             environment: string;
         };
+        /** HivTotals */
+        HivTotals: {
+            /** Tested */
+            tested: number;
+            /** Positive */
+            positive: number;
+            /** Negative */
+            negative: number;
+            /** No Test Date */
+            no_test_date: number;
+        };
         /**
          * InboundOtpAdmissionCreate
          * @description The ordinary OTP admission body; Patient and OTP Site come from the transfer.
@@ -2869,6 +3025,112 @@ export interface components {
              * Format: password
              */
             password: string;
+        };
+        /** MonthlyReport */
+        MonthlyReport: {
+            place: components["schemas"]["ReportPlace"];
+            /** Month */
+            month: string;
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /**
+             * Counted To
+             * Format: date
+             */
+            counted_to: string;
+            /** Month Complete */
+            month_complete: boolean;
+            /**
+             * Calculated At
+             * Format: date-time
+             */
+            calculated_at: string;
+            totals: components["schemas"]["Totals"];
+            new_cases_by_sex: components["schemas"]["BySex"];
+            /** Relapses */
+            relapses: number;
+            rutf: components["schemas"]["Rutf"];
+            changes: components["schemas"]["Changes"];
+            /**
+             * Row Level
+             * @enum {string}
+             */
+            row_level: "state" | "lga" | "site";
+            /** Rows */
+            rows: components["schemas"]["Row"][];
+            /** Sites With Records */
+            sites_with_records: number;
+            /** Not Included */
+            not_included: ("inpatient_outcomes" | "rutf_stock" | "rutf_at_admission" | "sites_functional" | "reports_received" | "hiv_totals")[];
+            sending_date: components["schemas"]["SendingDate"] | null;
+            rule_set: components["schemas"]["RuleSet"];
+        };
+        /** MonthlyReportWithHiv */
+        MonthlyReportWithHiv: {
+            place: components["schemas"]["ReportPlace"];
+            /** Month */
+            month: string;
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /**
+             * Counted To
+             * Format: date
+             */
+            counted_to: string;
+            /** Month Complete */
+            month_complete: boolean;
+            /**
+             * Calculated At
+             * Format: date-time
+             */
+            calculated_at: string;
+            totals: components["schemas"]["Totals"];
+            new_cases_by_sex: components["schemas"]["BySex"];
+            /** Relapses */
+            relapses: number;
+            rutf: components["schemas"]["Rutf"];
+            changes: components["schemas"]["Changes"];
+            /**
+             * Row Level
+             * @enum {string}
+             */
+            row_level: "state" | "lga" | "site";
+            /** Rows */
+            rows: components["schemas"]["Row"][];
+            /** Sites With Records */
+            sites_with_records: number;
+            /** Not Included */
+            not_included: ("inpatient_outcomes" | "rutf_stock" | "rutf_at_admission" | "sites_functional" | "reports_received" | "hiv_totals")[];
+            sending_date: components["schemas"]["SendingDate"] | null;
+            rule_set: components["schemas"]["RuleSet"];
+            hiv: components["schemas"]["HivTotals"];
+        };
+        /** NewCases */
+        NewCases: {
+            /** Total */
+            total: number;
+            by_sex: components["schemas"]["BySex"];
+            by_age_group: components["schemas"]["AgeGroups"];
+            criteria: components["schemas"]["Criteria"];
+            referral: components["schemas"]["Referral"];
+            /** Relapses */
+            relapses: number;
         };
         /** NotArrivedRecord */
         NotArrivedRecord: {
@@ -5399,6 +5661,42 @@ export interface components {
             /** Is System */
             is_system: boolean;
         };
+        /** PlaceView */
+        PlaceView: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Code */
+            code: string | null;
+        };
+        /** Rate */
+        Rate: {
+            /** Count */
+            count: number;
+            /** Denominator */
+            denominator: number;
+            /** Percentage */
+            percentage: string;
+            target: components["schemas"]["Target"] | null;
+            /** Result */
+            result: ("met" | "not_met") | null;
+        };
+        /**
+         * Rates
+         * @description Each discharge divided by all discharges (E1+E2+E3+E4). Absent with no discharges.
+         */
+        Rates: {
+            recovered: components["schemas"]["Rate"];
+            died: components["schemas"]["Rate"];
+            defaulter: components["schemas"]["Rate"];
+            non_recovered: components["schemas"]["Rate"];
+        };
         /** ReadinessResponse */
         ReadinessResponse: {
             /**
@@ -5423,6 +5721,19 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** Referral */
+        Referral: {
+            /** Community */
+            community: number;
+            /** Self Referral */
+            self_referral: number;
+            /** From Other Centre */
+            from_other_centre: number;
+            /** From Inpatient */
+            from_inpatient: number;
+            /** Not Recorded */
+            not_recorded: number;
+        };
         /** RegistrationLocationView */
         RegistrationLocationView: {
             /**
@@ -5436,6 +5747,15 @@ export interface components {
             name: string;
             /** Code */
             code: string | null;
+        };
+        /**
+         * ReportPlace
+         * @description The chosen place with its LGA and State; ``place`` is null for all places.
+         */
+        ReportPlace: {
+            place: components["schemas"]["PlaceView"] | null;
+            lga: components["schemas"]["PlaceView"] | null;
+            state: components["schemas"]["PlaceView"] | null;
         };
         /**
          * ReturnToOtpCreate
@@ -5574,6 +5894,18 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** Row */
+        Row: {
+            place: components["schemas"]["PlaceView"];
+            totals: components["schemas"]["Totals"];
+        };
+        /** RuleSet */
+        RuleSet: {
+            /** Code */
+            code: string | null;
+            /** Status */
+            status: string | null;
         };
         /**
          * RuleSetCreate
@@ -5829,6 +6161,32 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** Rutf */
+        Rutf: {
+            /** Sachets Given */
+            sachets_given: number;
+            /** Boxes Given */
+            boxes_given: string | null;
+            /** Sachets Per Box */
+            sachets_per_box: number | null;
+            /** Visits Without Sachets */
+            visits_without_sachets: number;
+        };
+        /** SendingDate */
+        SendingDate: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "facility_to_lga" | "lga_to_state" | "state_to_federal";
+            /** Day */
+            day: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
         };
         /** SetCreate */
         SetCreate: {
@@ -6621,6 +6979,22 @@ export interface components {
              */
             updated_at: string;
         };
+        /** Target */
+        Target: {
+            /** Rule Key */
+            rule_key: string;
+            /**
+             * Operator
+             * @enum {string}
+             */
+            operator: ">" | ">=" | "<" | "<=";
+            /** Value */
+            value: string;
+            /** Unit */
+            unit: string | null;
+            /** Status */
+            status: string;
+        };
         /** TokenResponse */
         TokenResponse: {
             /** Access Token */
@@ -6634,6 +7008,44 @@ export interface components {
             /** Expires In */
             expires_in: number;
             user: components["schemas"]["AccountView"];
+        };
+        /** Totals */
+        Totals: {
+            /** A */
+            a: number;
+            /** B1 */
+            b1: number;
+            /** B2 */
+            b2: number;
+            /** C */
+            c: number;
+            /** Not Classified */
+            not_classified: number;
+            /** D */
+            d: number;
+            /** E1 */
+            e1: number;
+            /** E2 */
+            e2: number;
+            /** E3 */
+            e3: number;
+            /** E4 */
+            e4: number;
+            /** Discharges */
+            discharges: number;
+            /** F */
+            f: number;
+            /** F Inpatient */
+            f_inpatient: number;
+            /** F Outpatient */
+            f_outpatient: number;
+            /** G */
+            g: number;
+            /** H */
+            h: number;
+            /** Unexplained Exits */
+            unexplained_exits: number;
+            rates: components["schemas"]["Rates"] | null;
         };
         /** TransferAnthropometry */
         TransferAnthropometry: {
@@ -6946,6 +7358,72 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** Trend */
+        Trend: {
+            place: components["schemas"]["ReportPlace"];
+            /** Month */
+            month: string;
+            /** Months */
+            months: components["schemas"]["TrendMonth"][];
+            new_cases: components["schemas"]["NewCases"];
+            targets: components["schemas"]["TrendTargets"];
+            /**
+             * Calculated At
+             * Format: date-time
+             */
+            calculated_at: string;
+            rule_set: components["schemas"]["RuleSet"];
+        };
+        /** TrendMonth */
+        TrendMonth: {
+            /** Month */
+            month: string;
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /** Month Complete */
+            month_complete: boolean;
+            /** A */
+            a: number;
+            /** New Cases */
+            new_cases: number;
+            /** Old Cases */
+            old_cases: number;
+            /** Not Classified */
+            not_classified: number;
+            /** D */
+            d: number;
+            /** E1 */
+            e1: number;
+            /** E2 */
+            e2: number;
+            /** E3 */
+            e3: number;
+            /** E4 */
+            e4: number;
+            /** Discharges */
+            discharges: number;
+            /** F */
+            f: number;
+            /** G */
+            g: number;
+            /** H */
+            h: number;
+            rates: components["schemas"]["Rates"] | null;
+        };
+        /** TrendTargets */
+        TrendTargets: {
+            recovered: components["schemas"]["Target"] | null;
+            died: components["schemas"]["Target"] | null;
+            defaulter: components["schemas"]["Target"] | null;
         };
         /** UncheckedItem */
         UncheckedItem: {
@@ -19387,6 +19865,247 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    monthly_api_v1_reports_otp_monthly_get: {
+        parameters: {
+            query: {
+                /** @description Calendar month, YYYY-MM. */
+                month: string;
+                /** @description A site, ward, LGA or State. Empty: all places in scope. */
+                location_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthlyReportWithHiv"] | components["schemas"]["MonthlyReport"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trend_api_v1_reports_otp_trend_get: {
+        parameters: {
+            query: {
+                /** @description Calendar month, YYYY-MM. */
+                month: string;
+                months?: number;
+                /** @description A site, ward, LGA or State. Empty: all places in scope. */
+                location_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trend"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    children_api_v1_reports_otp_monthly_children_get: {
+        parameters: {
+            query: {
+                /** @description Calendar month, YYYY-MM. */
+                month: string;
+                line: "a" | "b1" | "b2" | "c" | "nc" | "d" | "e1" | "e2" | "e3" | "e4" | "f" | "g" | "h" | "ux" | "k1" | "k2";
+                /** @description A site, ward, LGA or State. Empty: all places in scope. */
+                location_id?: string | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChildPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

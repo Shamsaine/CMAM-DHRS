@@ -52,6 +52,16 @@ export interface AdmissionValues {
   link_previous: boolean;
 }
 
+/** The label of a chosen reference value, or "" (shown as "Not recorded"). */
+function label(choices: { code: string; label: string }[] | undefined, code: string): string {
+  return code ? (choices?.find((item) => item.code === code)?.label ?? code) : "";
+}
+
+/** A three-state tick as written: Yes, No, or "" (shown as "Not recorded"). */
+function tri(value: TriState): string {
+  return value === "yes" ? t.app.yes : value === "no" ? t.app.no : "";
+}
+
 export function emptyAdmission(siteId: string | null): AdmissionValues {
   return {
     service_location_id: siteId ?? "",
@@ -372,16 +382,52 @@ export function AdmissionPage() {
         <div className={`${show(4)} flex-col gap-4`}>
           <Section title={t.admission.sectionReview}>
             <p className="mb-3 text-slate-800">{t.admission.reviewIntro}</p>
-            <DataList
-              items={[
-                { term: t.admission.site, value: facilities.data?.items.find((site) => site.id === values.service_location_id)?.name ?? "" },
-                { term: t.admission.date, value: formatDate(values.admission_date) },
-                { term: t.admission.weight, value: values.weight_kg ? `${displayDecimal(values.weight_kg.replace(",", "."))} kg` : "" },
-                { term: t.admission.height, value: values.height_length_cm ? `${displayDecimal(values.height_length_cm.replace(",", "."))} cm` : "" },
-                { term: t.admission.muac, value: values.muac_mm ? `${values.muac_mm} mm` : "" },
-                { term: t.admission.oedema, value: oedema.data?.find((item) => item.code === values.bilateral_pitting_oedema_code)?.label ?? "" },
-              ]}
-            />
+            {/* Every value entered, grouped as on the card; blanks read "Not recorded". No HIV data. */}
+            <div className="flex flex-col gap-5">
+              <div>
+                <h3 className="mb-2 font-bold">{t.admission.sectionAdmission}</h3>
+                <DataList
+                  items={[
+                    { term: t.admission.site, value: facilities.data?.items.find((site) => site.id === values.service_location_id)?.name ?? "" },
+                    { term: t.admission.date, value: formatDate(values.admission_date) },
+                    { term: t.admission.registrationNumber, value: values.otp_registration_number.trim() },
+                    { term: t.admission.ageMonths, value: values.age_months ? `${values.age_months} ${t.admission.ageUnit}` : "" },
+                    { term: t.admission.referralSource, value: label(referral.data, values.referral_source_code) },
+                    { term: t.admission.distance, value: values.distance_to_home_hours ? `${displayDecimal(values.distance_to_home_hours.replace(",", "."))} ${t.admission.distanceUnit}` : "" },
+                    { term: t.admission.chw, value: values.community_health_worker_name.trim() },
+                    ...(earlier ? [{ term: t.admission.previous, value: values.link_previous ? t.admission.linked : t.admission.notLinked }] : []),
+                  ]}
+                />
+              </div>
+              <div>
+                <h3 className="mb-2 font-bold">{t.admission.sectionEntry}</h3>
+                <DataList
+                  items={[
+                    { term: t.admission.entryCategory, value: label(categories.data, values.entry_category_code) },
+                    { term: t.admission.entrySubtype, value: label(subtypes.data, values.entry_subtype_code) },
+                    { term: t.admission.cardReadmission, value: tri(values.card_readmission) },
+                    { term: t.admission.cardRelapse, value: tri(values.card_relapse) },
+                    { term: t.admission.cardDefaulter, value: tri(values.card_defaulter) },
+                  ]}
+                />
+              </div>
+              <div>
+                <h3 className="mb-2 font-bold">{t.admission.sectionMeasurements}</h3>
+                <DataList
+                  items={[
+                    { term: t.admission.weight, value: values.weight_kg ? `${displayDecimal(values.weight_kg.replace(",", "."))} kg` : "" },
+                    { term: t.admission.height, value: values.height_length_cm ? `${displayDecimal(values.height_length_cm.replace(",", "."))} cm` : "" },
+                    { term: t.admission.muac, value: values.muac_mm ? `${values.muac_mm} mm` : "" },
+                    { term: t.admission.oedema, value: label(oedema.data, values.bilateral_pitting_oedema_code) },
+                    { term: t.admission.wfh, value: values.wfh_value ? displayDecimal(values.wfh_value.replace(",", ".")) : "" },
+                    { term: t.admission.wfhStandard, value: values.wfh_reference_standard ? (t.admission.wfhStandards[values.wfh_reference_standard] ?? "") : "" },
+                    { term: `${t.admission.criteria}: ${t.admission.criterionOedema}`, value: values.admission_criterion_oedema ? t.admission.ticked : t.admission.notTicked },
+                    { term: `${t.admission.criteria}: ${t.admission.criterionMuac}`, value: values.admission_criterion_muac ? t.admission.ticked : t.admission.notTicked },
+                    { term: `${t.admission.criteria}: ${t.admission.criterionWfh}`, value: values.admission_criterion_wfh ? t.admission.ticked : t.admission.notTicked },
+                  ]}
+                />
+              </div>
+            </div>
           </Section>
         </div>
 

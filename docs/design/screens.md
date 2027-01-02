@@ -1,4 +1,4 @@
-# CMAM-DHRS OTP front end: screen list (Stage 19)
+# CMAM-DHRS OTP front end: screen list (Stages 19 and 20)
 
 This list covers the screens of the OTP web front end in `frontend/`. It keeps the
 codes and layout of the V1 design guide
@@ -78,6 +78,10 @@ in the adjustment round. Every Part B correction sends only the changed fields w
 | RAD-01 | Readmission | ADM-01 opened from a closed admission | B | Links `previous_otp_admission_id`; guidance text from the server | `/otp/guidance/readmission` | `otp.admissions.create` | Table 4.2, readmission |
 | PRF-01 | Account | `/app/profile` | B | Change password (at least 15 characters; this signs out everywhere). Sign out everywhere is in the account menu | `/access/me`, `/auth/...` | signed in | — |
 | DEV-01 | Features in development | `/app/in-development` | B | What is not built yet (P55) | none | signed in | — |
+| RPT-01 | Monthly report | `/app/reports?month=&place=` | 20 | Annex 9 lines A to H (a list on a phone), rates with targets in words, new cases by sex, RUTF, changes to earlier reports, closed HIV section, rows by place, what is not included. Alerts for unexplained exits and for admissions not classified | `GET /reports/otp/monthly` | `reports.read`; links need `otp.admissions.read` (and `otp.exits.read` or `transfers.read`); HIV section `otp.hiv_status.read` | Annex 9 and 10 (NG-Monthly-Report-Annex9-Annex10-mapping.md) |
+| RPT-02 | Children behind a number | `/app/reports/children?month=&place=&line=` | 20 | The children the server counts on one line, with a link to each OTP record; paged | `GET /reports/otp/monthly/children` | `reports.read`, `otp.admissions.read`; exit lines `otp.exits.read`; transfer lines `transfers.read` | — |
+| RPT-03 | Print view | `/app/reports/print?month=&place=` | 20 | A4 landscape Annex 9 sheet; no names; HIV only when ticked; officer, signature and date lines; "Not final" for an unfinished month | `GET /reports/otp/monthly` | `reports.read` | Annex 9 and 10 |
+| DSH-01 | Overview | `/app/reports/overview?month=&place=` | 20 | Figures of the month, three SVG charts with table views, new cases by sex, age, criterion and referral, places sortable. No HIV | `GET /reports/otp/monthly`, `GET /reports/otp/trend` | `reports.read` | — |
 | ERR-01 | Not found / no access | any unknown route | A | Plain message, no record details | none | none | — |
 
 ## Corrections

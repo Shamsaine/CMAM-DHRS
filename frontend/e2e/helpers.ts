@@ -38,21 +38,40 @@ export async function apiSession(request: APIRequestContext) {
     data: { email, password },
   });
   expect(login.status(), "seed sign-in").toBe(200);
-  const token = ((await login.json()) as { access_token: string }).access_token;
-  const headers = { Authorization: `Bearer ${token}` };
+  let token = ((await login.json()) as { access_token: string }).access_token;
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  // Access tokens live one minute on this stack: sign in again when one has expired.
+  async function renew() {
+    const again = await request.post(`${API_ORIGIN}/api/v1/auth/login`, {
+      headers: { Origin: WEB_ORIGIN, "X-CSRF-Guard": "1" },
+      data: { email, password },
+    });
+    expect(again.status(), "seed sign-in").toBe(200);
+    token = ((await again.json()) as { access_token: string }).access_token;
+    headers.Authorization = `Bearer ${token}`;
+  }
+  async function send(method: "get" | "post" | "patch", path: string, data?: unknown) {
+    const call = () => request[method](`${API_ORIGIN}/api/v1${path}`, { headers, data });
+    let response = await call();
+    if (response.status() === 401) {
+      await renew();
+      response = await call();
+    }
+    return response;
+  }
   return {
     async post<T>(path: string, data: unknown): Promise<T> {
-      const response = await request.post(`${API_ORIGIN}/api/v1${path}`, { headers, data });
+      const response = await send("post", path, data);
       if (!response.ok()) throw new Error(`POST ${path} answered ${response.status()}: ${await response.text()}`);
       return (await response.json()) as T;
     },
     async get<T>(path: string): Promise<T> {
-      const response = await request.get(`${API_ORIGIN}/api/v1${path}`, { headers });
+      const response = await send("get", path);
       if (!response.ok()) throw new Error(`GET ${path} answered ${response.status()}`);
       return (await response.json()) as T;
     },
     async patch<T>(path: string, data: unknown): Promise<T> {
-      const response = await request.patch(`${API_ORIGIN}/api/v1${path}`, { headers, data });
+      const response = await send("patch", path, data);
       if (!response.ok()) throw new Error(`PATCH ${path} answered ${response.status()}: ${await response.text()}`);
       return (await response.json()) as T;
     },
@@ -110,9 +129,9 @@ export async function seedOtpChild(
   return { site, patientId: patient.id, admissionId: admission.id, visits };
 }
 
-/** Fails on any WCAG 2.1 A or AA violation axe finds on the page as it is now. */
+/** Fails on any WCAG 2.0/2.1 A or AA, or WCAG 2.2 AA, violation axe finds on the page as it is now. */
 export async function expectAccessible(page: Page, where: string) {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   const found = results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
   expect(found, `accessibility on ${where}`).toEqual([]);
 }

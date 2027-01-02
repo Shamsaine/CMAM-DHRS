@@ -16883,6 +16883,442 @@
           }
         }
       }
+    },
+    "/api/v1/reports/otp/monthly": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Monthly",
+        "description": "The national monthly CMAM summary (2010 Annex 9; Annex 10 rows), calculated now from the\nrecords. Nothing is stored. HIV totals only with otp.hiv_status.read at the place.",
+        "operationId": "monthly_api_v1_reports_otp_monthly_get",
+        "security": [
+          {
+            "BearerAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Calendar month, YYYY-MM.",
+              "examples": [
+                "2026-11"
+              ],
+              "title": "Month"
+            },
+            "description": "Calendar month, YYYY-MM."
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A site, ward, LGA or State. Empty: all places in scope.",
+              "title": "Location Id"
+            },
+            "description": "A site, ward, LGA or State. Empty: all places in scope."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MonthlyReportWithHiv"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyReport"
+                    }
+                  ],
+                  "title": "Response Monthly Api V1 Reports Otp Monthly Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/otp/trend": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Trend",
+        "description": "The report lines for each of the ``months`` months ending with ``month``, and the new\ncases of that month. Never HIV.",
+        "operationId": "trend_api_v1_reports_otp_trend_get",
+        "security": [
+          {
+            "BearerAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Calendar month, YYYY-MM.",
+              "examples": [
+                "2026-11"
+              ],
+              "title": "Month"
+            },
+            "description": "Calendar month, YYYY-MM."
+          },
+          {
+            "name": "months",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 24,
+              "minimum": 1,
+              "default": 12,
+              "title": "Months"
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A site, ward, LGA or State. Empty: all places in scope.",
+              "title": "Location Id"
+            },
+            "description": "A site, ward, LGA or State. Empty: all places in scope."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trend"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/otp/monthly/children": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Children",
+        "description": "The children behind one number of the monthly report. Its total always equals that\nnumber for the same caller.",
+        "operationId": "children_api_v1_reports_otp_monthly_children_get",
+        "security": [
+          {
+            "BearerAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Calendar month, YYYY-MM.",
+              "examples": [
+                "2026-11"
+              ],
+              "title": "Month"
+            },
+            "description": "Calendar month, YYYY-MM."
+          },
+          {
+            "name": "line",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "a",
+                "b1",
+                "b2",
+                "c",
+                "nc",
+                "d",
+                "e1",
+                "e2",
+                "e3",
+                "e4",
+                "f",
+                "g",
+                "h",
+                "ux",
+                "k1",
+                "k2"
+              ],
+              "type": "string",
+              "title": "Line"
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A site, ward, LGA or State. Empty: all places in scope.",
+              "title": "Location Id"
+            },
+            "description": "A site, ward, LGA or State. Empty: all places in scope."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChildPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17111,6 +17547,40 @@
           "status"
         ],
         "title": "AdmissionEpisodeView"
+      },
+      "AgeGroups": {
+        "properties": {
+          "under_6": {
+            "type": "integer",
+            "title": "Under 6"
+          },
+          "from_6_to_23": {
+            "type": "integer",
+            "title": "From 6 To 23"
+          },
+          "from_24_to_59": {
+            "type": "integer",
+            "title": "From 24 To 59"
+          },
+          "from_60": {
+            "type": "integer",
+            "title": "From 60"
+          },
+          "not_recorded": {
+            "type": "integer",
+            "title": "Not Recorded"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "under_6",
+          "from_6_to_23",
+          "from_24_to_59",
+          "from_60",
+          "not_recorded"
+        ],
+        "title": "AgeGroups"
       },
       "ArrivalRecord": {
         "properties": {
@@ -17472,6 +17942,35 @@
         ],
         "title": "AuditView"
       },
+      "BySex": {
+        "properties": {
+          "male": {
+            "type": "integer",
+            "title": "Male"
+          },
+          "female": {
+            "type": "integer",
+            "title": "Female"
+          },
+          "not_recorded": {
+            "type": "integer",
+            "title": "Not Recorded"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "male",
+          "female",
+          "not_recorded",
+          "total"
+        ],
+        "title": "BySex"
+      },
       "CancellationRecord": {
         "properties": {
           "cancelled_on": {
@@ -17831,6 +18330,126 @@
         ],
         "title": "ChangePasswordInput"
       },
+      "Changes": {
+        "properties": {
+          "confirmed_alive": {
+            "type": "integer",
+            "title": "Confirmed Alive"
+          },
+          "death_reported": {
+            "type": "integer",
+            "title": "Death Reported"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirmed_alive",
+          "death_reported"
+        ],
+        "title": "Changes"
+      },
+      "ChildLine": {
+        "properties": {
+          "admission_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Admission Id"
+          },
+          "first_name": {
+            "type": "string",
+            "title": "First Name"
+          },
+          "middle_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Middle Name"
+          },
+          "last_name": {
+            "type": "string",
+            "title": "Last Name"
+          },
+          "registration_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Number"
+          },
+          "site": {
+            "$ref": "#/components/schemas/PlaceView"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "admission_id",
+          "first_name",
+          "middle_name",
+          "last_name",
+          "registration_number",
+          "site",
+          "date"
+        ],
+        "title": "ChildLine"
+      },
+      "ChildPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChildLine"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "line": {
+            "type": "string",
+            "title": "Line"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "line",
+          "month"
+        ],
+        "title": "ChildPage"
+      },
       "ComponentView": {
         "properties": {
           "code": {
@@ -17870,6 +18489,36 @@
           "is_active"
         ],
         "title": "ComponentView"
+      },
+      "Criteria": {
+        "properties": {
+          "oedema": {
+            "type": "integer",
+            "title": "Oedema"
+          },
+          "muac": {
+            "type": "integer",
+            "title": "Muac"
+          },
+          "wfh": {
+            "type": "integer",
+            "title": "Wfh"
+          },
+          "none": {
+            "type": "integer",
+            "title": "None"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "oedema",
+          "muac",
+          "wfh",
+          "none"
+        ],
+        "title": "Criteria",
+        "description": "Admission criteria ticked on new cases; a child can have more than one."
       },
       "DeathInTransitRecord": {
         "properties": {
@@ -18496,6 +19145,35 @@
         ],
         "title": "HealthResponse"
       },
+      "HivTotals": {
+        "properties": {
+          "tested": {
+            "type": "integer",
+            "title": "Tested"
+          },
+          "positive": {
+            "type": "integer",
+            "title": "Positive"
+          },
+          "negative": {
+            "type": "integer",
+            "title": "Negative"
+          },
+          "no_test_date": {
+            "type": "integer",
+            "title": "No Test Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tested",
+          "positive",
+          "negative",
+          "no_test_date"
+        ],
+        "title": "HivTotals"
+      },
       "InboundOtpAdmissionCreate": {
         "properties": {
           "otp_registration_number": {
@@ -19094,6 +19772,289 @@
           "password"
         ],
         "title": "LoginInput"
+      },
+      "MonthlyReport": {
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/ReportPlace"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "title": "First Day"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Day"
+          },
+          "counted_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Counted To"
+          },
+          "month_complete": {
+            "type": "boolean",
+            "title": "Month Complete"
+          },
+          "calculated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Calculated At"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          },
+          "new_cases_by_sex": {
+            "$ref": "#/components/schemas/BySex"
+          },
+          "relapses": {
+            "type": "integer",
+            "title": "Relapses"
+          },
+          "rutf": {
+            "$ref": "#/components/schemas/Rutf"
+          },
+          "changes": {
+            "$ref": "#/components/schemas/Changes"
+          },
+          "row_level": {
+            "type": "string",
+            "enum": [
+              "state",
+              "lga",
+              "site"
+            ],
+            "title": "Row Level"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "sites_with_records": {
+            "type": "integer",
+            "title": "Sites With Records"
+          },
+          "not_included": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "inpatient_outcomes",
+                "rutf_stock",
+                "rutf_at_admission",
+                "sites_functional",
+                "reports_received",
+                "hiv_totals"
+              ]
+            },
+            "type": "array",
+            "title": "Not Included"
+          },
+          "sending_date": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SendingDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule_set": {
+            "$ref": "#/components/schemas/RuleSet"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "month",
+          "first_day",
+          "last_day",
+          "counted_to",
+          "month_complete",
+          "calculated_at",
+          "totals",
+          "new_cases_by_sex",
+          "relapses",
+          "rutf",
+          "changes",
+          "row_level",
+          "rows",
+          "sites_with_records",
+          "not_included",
+          "sending_date",
+          "rule_set"
+        ],
+        "title": "MonthlyReport"
+      },
+      "MonthlyReportWithHiv": {
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/ReportPlace"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "title": "First Day"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Day"
+          },
+          "counted_to": {
+            "type": "string",
+            "format": "date",
+            "title": "Counted To"
+          },
+          "month_complete": {
+            "type": "boolean",
+            "title": "Month Complete"
+          },
+          "calculated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Calculated At"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          },
+          "new_cases_by_sex": {
+            "$ref": "#/components/schemas/BySex"
+          },
+          "relapses": {
+            "type": "integer",
+            "title": "Relapses"
+          },
+          "rutf": {
+            "$ref": "#/components/schemas/Rutf"
+          },
+          "changes": {
+            "$ref": "#/components/schemas/Changes"
+          },
+          "row_level": {
+            "type": "string",
+            "enum": [
+              "state",
+              "lga",
+              "site"
+            ],
+            "title": "Row Level"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "sites_with_records": {
+            "type": "integer",
+            "title": "Sites With Records"
+          },
+          "not_included": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "inpatient_outcomes",
+                "rutf_stock",
+                "rutf_at_admission",
+                "sites_functional",
+                "reports_received",
+                "hiv_totals"
+              ]
+            },
+            "type": "array",
+            "title": "Not Included"
+          },
+          "sending_date": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SendingDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule_set": {
+            "$ref": "#/components/schemas/RuleSet"
+          },
+          "hiv": {
+            "$ref": "#/components/schemas/HivTotals"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "month",
+          "first_day",
+          "last_day",
+          "counted_to",
+          "month_complete",
+          "calculated_at",
+          "totals",
+          "new_cases_by_sex",
+          "relapses",
+          "rutf",
+          "changes",
+          "row_level",
+          "rows",
+          "sites_with_records",
+          "not_included",
+          "sending_date",
+          "rule_set",
+          "hiv"
+        ],
+        "title": "MonthlyReportWithHiv"
+      },
+      "NewCases": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "by_sex": {
+            "$ref": "#/components/schemas/BySex"
+          },
+          "by_age_group": {
+            "$ref": "#/components/schemas/AgeGroups"
+          },
+          "criteria": {
+            "$ref": "#/components/schemas/Criteria"
+          },
+          "referral": {
+            "$ref": "#/components/schemas/Referral"
+          },
+          "relapses": {
+            "type": "integer",
+            "title": "Relapses"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total",
+          "by_sex",
+          "by_age_group",
+          "criteria",
+          "referral",
+          "relapses"
+        ],
+        "title": "NewCases"
       },
       "NotArrivedRecord": {
         "properties": {
@@ -28674,6 +29635,120 @@
         ],
         "title": "PermissionView"
       },
+      "PlaceView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "code"
+        ],
+        "title": "PlaceView"
+      },
+      "Rate": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "denominator": {
+            "type": "integer",
+            "title": "Denominator"
+          },
+          "percentage": {
+            "type": "string",
+            "title": "Percentage"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "met",
+                  "not_met"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "count",
+          "denominator",
+          "percentage",
+          "target",
+          "result"
+        ],
+        "title": "Rate"
+      },
+      "Rates": {
+        "properties": {
+          "recovered": {
+            "$ref": "#/components/schemas/Rate"
+          },
+          "died": {
+            "$ref": "#/components/schemas/Rate"
+          },
+          "defaulter": {
+            "$ref": "#/components/schemas/Rate"
+          },
+          "non_recovered": {
+            "$ref": "#/components/schemas/Rate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recovered",
+          "died",
+          "defaulter",
+          "non_recovered"
+        ],
+        "title": "Rates",
+        "description": "Each discharge divided by all discharges (E1+E2+E3+E4). Absent with no discharges."
+      },
       "ReadinessResponse": {
         "properties": {
           "status": {
@@ -28738,6 +29813,40 @@
         ],
         "title": "ReferenceChoice"
       },
+      "Referral": {
+        "properties": {
+          "community": {
+            "type": "integer",
+            "title": "Community"
+          },
+          "self_referral": {
+            "type": "integer",
+            "title": "Self Referral"
+          },
+          "from_other_centre": {
+            "type": "integer",
+            "title": "From Other Centre"
+          },
+          "from_inpatient": {
+            "type": "integer",
+            "title": "From Inpatient"
+          },
+          "not_recorded": {
+            "type": "integer",
+            "title": "Not Recorded"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "community",
+          "self_referral",
+          "from_other_centre",
+          "from_inpatient",
+          "not_recorded"
+        ],
+        "title": "Referral"
+      },
       "RegistrationLocationView": {
         "properties": {
           "id": {
@@ -28773,6 +29882,49 @@
           "code"
         ],
         "title": "RegistrationLocationView"
+      },
+      "ReportPlace": {
+        "properties": {
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lga": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "lga",
+          "state"
+        ],
+        "title": "ReportPlace",
+        "description": "The chosen place with its LGA and State; ``place`` is null for all places."
       },
       "ReturnToOtpCreate": {
         "properties": {
@@ -29231,6 +30383,56 @@
           "updated_at"
         ],
         "title": "RoleView"
+      },
+      "Row": {
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/PlaceView"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "totals"
+        ],
+        "title": "Row"
+      },
+      "RuleSet": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "status"
+        ],
+        "title": "RuleSet"
       },
       "RuleSetCreate": {
         "properties": {
@@ -30136,6 +31338,79 @@
           "updated_at"
         ],
         "title": "RuleValueView"
+      },
+      "Rutf": {
+        "properties": {
+          "sachets_given": {
+            "type": "integer",
+            "title": "Sachets Given"
+          },
+          "boxes_given": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boxes Given"
+          },
+          "sachets_per_box": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sachets Per Box"
+          },
+          "visits_without_sachets": {
+            "type": "integer",
+            "title": "Visits Without Sachets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sachets_given",
+          "boxes_given",
+          "sachets_per_box",
+          "visits_without_sachets"
+        ],
+        "title": "Rutf"
+      },
+      "SendingDate": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "facility_to_lga",
+              "lga_to_state",
+              "state_to_federal"
+            ],
+            "title": "Level"
+          },
+          "day": {
+            "type": "integer",
+            "title": "Day"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "level",
+          "day",
+          "date"
+        ],
+        "title": "SendingDate"
       },
       "SetCreate": {
         "properties": {
@@ -32801,6 +34076,53 @@
         ],
         "title": "StaffView"
       },
+      "Target": {
+        "properties": {
+          "rule_key": {
+            "type": "string",
+            "title": "Rule Key"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              ">",
+              ">=",
+              "<",
+              "<="
+            ],
+            "title": "Operator"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rule_key",
+          "operator",
+          "value",
+          "unit",
+          "status"
+        ],
+        "title": "Target"
+      },
       "TokenResponse": {
         "properties": {
           "access_token": {
@@ -32828,6 +34150,111 @@
           "user"
         ],
         "title": "TokenResponse"
+      },
+      "Totals": {
+        "properties": {
+          "a": {
+            "type": "integer",
+            "title": "A"
+          },
+          "b1": {
+            "type": "integer",
+            "title": "B1"
+          },
+          "b2": {
+            "type": "integer",
+            "title": "B2"
+          },
+          "c": {
+            "type": "integer",
+            "title": "C"
+          },
+          "not_classified": {
+            "type": "integer",
+            "title": "Not Classified"
+          },
+          "d": {
+            "type": "integer",
+            "title": "D"
+          },
+          "e1": {
+            "type": "integer",
+            "title": "E1"
+          },
+          "e2": {
+            "type": "integer",
+            "title": "E2"
+          },
+          "e3": {
+            "type": "integer",
+            "title": "E3"
+          },
+          "e4": {
+            "type": "integer",
+            "title": "E4"
+          },
+          "discharges": {
+            "type": "integer",
+            "title": "Discharges"
+          },
+          "f": {
+            "type": "integer",
+            "title": "F"
+          },
+          "f_inpatient": {
+            "type": "integer",
+            "title": "F Inpatient"
+          },
+          "f_outpatient": {
+            "type": "integer",
+            "title": "F Outpatient"
+          },
+          "g": {
+            "type": "integer",
+            "title": "G"
+          },
+          "h": {
+            "type": "integer",
+            "title": "H"
+          },
+          "unexplained_exits": {
+            "type": "integer",
+            "title": "Unexplained Exits"
+          },
+          "rates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "a",
+          "b1",
+          "b2",
+          "c",
+          "not_classified",
+          "d",
+          "e1",
+          "e2",
+          "e3",
+          "e4",
+          "discharges",
+          "f",
+          "f_inpatient",
+          "f_outpatient",
+          "g",
+          "h",
+          "unexplained_exits",
+          "rates"
+        ],
+        "title": "Totals"
       },
       "TransferAnthropometry": {
         "properties": {
@@ -34198,6 +35625,199 @@
         ],
         "title": "TransferSlip",
         "description": "The transfer slip: the only patient data a receiving site sees before arrival (P11)."
+      },
+      "Trend": {
+        "properties": {
+          "place": {
+            "$ref": "#/components/schemas/ReportPlace"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/TrendMonth"
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "new_cases": {
+            "$ref": "#/components/schemas/NewCases"
+          },
+          "targets": {
+            "$ref": "#/components/schemas/TrendTargets"
+          },
+          "calculated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Calculated At"
+          },
+          "rule_set": {
+            "$ref": "#/components/schemas/RuleSet"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "month",
+          "months",
+          "new_cases",
+          "targets",
+          "calculated_at",
+          "rule_set"
+        ],
+        "title": "Trend"
+      },
+      "TrendMonth": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "title": "First Day"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Day"
+          },
+          "month_complete": {
+            "type": "boolean",
+            "title": "Month Complete"
+          },
+          "a": {
+            "type": "integer",
+            "title": "A"
+          },
+          "new_cases": {
+            "type": "integer",
+            "title": "New Cases"
+          },
+          "old_cases": {
+            "type": "integer",
+            "title": "Old Cases"
+          },
+          "not_classified": {
+            "type": "integer",
+            "title": "Not Classified"
+          },
+          "d": {
+            "type": "integer",
+            "title": "D"
+          },
+          "e1": {
+            "type": "integer",
+            "title": "E1"
+          },
+          "e2": {
+            "type": "integer",
+            "title": "E2"
+          },
+          "e3": {
+            "type": "integer",
+            "title": "E3"
+          },
+          "e4": {
+            "type": "integer",
+            "title": "E4"
+          },
+          "discharges": {
+            "type": "integer",
+            "title": "Discharges"
+          },
+          "f": {
+            "type": "integer",
+            "title": "F"
+          },
+          "g": {
+            "type": "integer",
+            "title": "G"
+          },
+          "h": {
+            "type": "integer",
+            "title": "H"
+          },
+          "rates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "month",
+          "first_day",
+          "last_day",
+          "month_complete",
+          "a",
+          "new_cases",
+          "old_cases",
+          "not_classified",
+          "d",
+          "e1",
+          "e2",
+          "e3",
+          "e4",
+          "discharges",
+          "f",
+          "g",
+          "h",
+          "rates"
+        ],
+        "title": "TrendMonth"
+      },
+      "TrendTargets": {
+        "properties": {
+          "recovered": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "died": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaulter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recovered",
+          "died",
+          "defaulter"
+        ],
+        "title": "TrendTargets"
       },
       "UncheckedItem": {
         "properties": {
